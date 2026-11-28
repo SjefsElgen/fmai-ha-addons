@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "mode": "synthetic_verification_only",
+  "upstream": "Zigbee2MQTT 2.14.2",
+  "files": {
+    "journal.mjs": "794d29b9d47ceb8672eafb8c6a98d034b270a54f0885e10b618d84415dcb8bbd",
+    "journal.test.mjs": "7de216b02a9f4fb077959c6c610431bf76428aa71f0ddd9b34f0d187f38fd6be",
+    "publisher.test.mjs": "b8163b8d864477957d6999b9be3cb93c7b416f7205bf9902e80ed696ab33d07a",
+    "test-fixtures/publisher-original.cjs": "d3b4e2fb0b6056e4b684314eb752933eb9a9657758601f30b307d602498fbb6d",
+    "test-fixtures/publisher-gated.cjs": "8de79854ee89a5232efe756961aebd9010da6bc9e8762545eaa83aa2a476eca1",
+    "test-fixtures/mqtt.ts": "c55f5419dd15342990e1312b53dbfd50e6d5a6ffae3dd7ce4bff5da75a668272",
+    "test-fixtures/mqtt.candidate.ts": "9267ffd0d64df3a629d6fcb93445a4091b48e915810f3e16072e3bdfe1a81c03",
+    "test-fixtures/eventBus.ts": "cd6eefe55e8fe6123950f2588b175f2da27392d637596a4200b23defeeec160d",
+    "test-fixtures/source.json": "cf5904eaad455844573f450553d61e525dd54e8e15025b0ae5ec67102f6979e0",
+    "test-fixtures/upstream-LICENSE": "589ed823e9a84c56feb95ac58e7cf384626b9cbf4fda2a907bc36e103de1bad2",
+    "sensor-producer-protocol.js": "5ceabf3560297242238a735bdc8aeba580c89d7fc7f8e4ef8a2e9e9aa4ff95ae",
+    "tools/ha-green-journal/live/spool.mjs": "af6c62753866e7dca049d76cd3c8aa6e7c6349594fa3e4dc3d05ea75fcb91f0b",
+    "tools/ha-green-journal/live/ha-shadow.test.mjs": "a72a89a8e7341737cfb7abe21e71c62c320be3e3b508f19e1d81f9dcb3696bdf",
+    "config.json": "8d187be3660023a82930c6fc9c4e72dc3a9dcc1df593184d9db818b0a69a990f",
+    "Dockerfile": "f686423a55a577128816b5c5119d289ba798d56b33872d61721c8b4cc9ebffec",
+    "run.mjs": "ea3d7c736e3151b929246fb33c077dc8e8e7c8bbc414da2835f52ac50fcf9870"
+  },
+  "bundle_sha256": "172a034f8efd641cff24f0b30b4aff8fa3de91cf0460864cf58de76bc80d8ba3"
+}

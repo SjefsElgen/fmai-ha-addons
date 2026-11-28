@@ -1,0 +1,18 @@
+{
+  "repository": "Koenkk/zigbee2mqtt",
+  "version": "2.14.2",
+  "files": {
+    "lib/mqtt.ts": {
+      "file": "mqtt.ts",
+      "sha256": "c55f5419dd15342990e1312b53dbfd50e6d5a6ffae3dd7ce4bff5da75a668272"
+    },
+    "lib/eventBus.ts": {
+      "file": "eventBus.ts",
+      "sha256": "cd6eefe55e8fe6123950f2588b175f2da27392d637596a4200b23defeeec160d"
+    },
+    "LICENSE": {
+      "file": "upstream-LICENSE",
+      "sha256": "589ed823e9a84c56feb95ac58e7cf384626b9cbf4fda2a907bc36e103de1bad2"
+    }
+  }
+}
