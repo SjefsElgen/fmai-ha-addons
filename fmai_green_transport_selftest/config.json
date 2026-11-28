@@ -1,0 +1,12 @@
+{
+  "name": "FMAI Green transport self-test",
+  "version": "0.1.0",
+  "slug": "fmai_green_transport_selftest",
+  "description": "One synthetic signed transport check. No sensor access.",
+  "arch": ["aarch64", "amd64"],
+  "startup": "once",
+  "boot": "manual",
+  "init": false,
+  "options": {"origin": ""},
+  "schema": {"origin": "str", "access_client_id": "str?", "access_client_secret": "password?"}
+}
