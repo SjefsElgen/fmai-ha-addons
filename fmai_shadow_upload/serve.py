@@ -1,0 +1,124 @@
+import hashlib
+import hmac
+import io
+import os
+from pathlib import Path, PurePosixPath
+import secrets
+import tarfile
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+APP = "fmai_private_ha_shadow"
+EXPECTED = Path(__file__).with_name("package.sha256").read_text().strip()
+INGRESS = "172.30.32.2"
+LIMIT = 128 * 1024
+nonce = secrets.token_urlsafe(32)
+lock = threading.Lock()
+
+
+def prepare(body, addons):
+    if not hmac.compare_digest(hashlib.sha256(body).hexdigest(), EXPECTED):
+        raise ValueError("Pakken har feil sjekksum.")
+    destination = addons / APP
+    if os.path.lexists(destination):
+        raise FileExistsError("Appmappen finnes allerede.")
+    with tempfile.TemporaryDirectory(prefix=".fmai-shadow-upload-", dir=addons) as work:
+        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
+            paths = set()
+            for index, member in enumerate(archive):
+                path = PurePosixPath(member.name)
+                if (index >= 32 or len(path.parts) == 0 or path.parts[0] != APP or
+                        ".." in path.parts or path in paths or
+                        not (member.isdir() or member.isfile()) or member.size > LIMIT):
+                    raise ValueError("Ugyldig pakkestruktur.")
+                paths.add(path)
+                output = Path(work, *path.parts)
+                if member.isdir():
+                    output.mkdir(parents=True, exist_ok=True)
+                else:
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    output.write_bytes(archive.extractfile(member).read())
+        source = Path(work, APP)
+        if not (source / "config.json").is_file():
+            raise ValueError("Mangler appkonfigurasjon.")
+        # Reserve the fixed destination with mkdir before publishing its files.
+        # Existing directories, files and symlinks are refused.
+        destination.mkdir()
+        try:
+            for child in source.iterdir():
+                child.rename(destination / child.name)
+        except BaseException:
+            # Leave partial uploads visible for operator inspection. A retry
+            # cannot overwrite them or touch any neighboring app.
+            raise
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def reply(self, status, message, content_type="text/plain; charset=utf-8"):
+        encoded = message.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(encoded)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def do_GET(self):
+        if self.client_address[0] != INGRESS or self.path != "/":
+            return self.reply(404, "Fant ikke siden.")
+        self.reply(200, f"""<!doctype html><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>FMAI privat opplasting</title>
+<h1>Legg inn privat skyggeapp</h1>
+<input id=file type=file accept=".gz"><button id=send>Last opp</button>
+<p id=result role=status></p>
+<script>
+const file = document.getElementById('file');
+const send = document.getElementById('send');
+const result = document.getElementById('result');
+send.onclick = async () => {{
+ if (!file.files.length) return;
+ send.disabled = true;
+ try {{
+  const response = await fetch('./upload', {{
+   method:'POST', headers:{{'X-FMAI-Nonce':'{nonce}',
+   'Content-Type':'application/octet-stream'}}, body:file.files[0]
+  }});
+  result.textContent = await response.text();
+ }} catch {{ result.textContent = 'Kunne ikke bekrefte opplastingen.'; }}
+}};
+</script>""", "text/html; charset=utf-8")
+
+    def do_POST(self):
+        global nonce
+        if self.client_address[0] != INGRESS or self.path != "/upload":
+            return self.reply(404, "Fant ikke siden.")
+        if not lock.acquire(blocking=False):
+            return self.reply(409, "En opplasting pågår.")
+        try:
+            header = self.headers.get("X-FMAI-Nonce", "")
+            if not nonce or not header.isascii() or not hmac.compare_digest(header, nonce):
+                return self.reply(403, "Opplastingen er ikke godkjent.")
+            length = self.headers.get("Content-Length", "")
+            if not length.isascii() or not length.isdecimal() or int(length) > LIMIT:
+                return self.reply(413, "Pakken er for stor.")
+            self.connection.settimeout(10)
+            nonce = ""
+            try:
+                prepare(self.rfile.read(int(length)), Path("/addons"))
+            except (FileExistsError, ValueError) as error:
+                return self.reply(409, str(error))
+            except (OSError, tarfile.TarError):
+                return self.reply(500, "Kunne ikke klargjøre appmappen.")
+            self.reply(200, "Pakken er lagt inn. Appbutikken kan nå oppdateres.")
+        finally:
+            lock.release()
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("0.0.0.0", 8099), Handler).serve_forever()
