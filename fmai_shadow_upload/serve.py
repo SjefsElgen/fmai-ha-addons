@@ -1,4 +1,7 @@
+import ctypes
 import hashlib
+import json
+import platform
 import hmac
 import io
 import os
@@ -17,12 +20,41 @@ nonce = secrets.token_urlsafe(32)
 lock = threading.Lock()
 
 
+def exchange(source, destination):
+    # Linux HA OS on the two supported architectures. Exchange is atomic and
+    # retains the old directory in the persistent staging location.
+    syscall_number = {"aarch64": 276, "x86_64": 316}.get(platform.machine())
+    if syscall_number is None:
+        raise OSError("Unsupported host architecture")
+    libc = ctypes.CDLL(None, use_errno=True)
+    result = libc.syscall(syscall_number, -100, os.fsencode(source),
+                          -100, os.fsencode(destination), 2)
+    if result != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+
+def verify_previous(destination, previous):
+    if destination.is_symlink() or not destination.is_dir():
+        raise FileExistsError("Appmappen er ikke den godkjente versjonen.")
+    actual = {}
+    for path in destination.rglob("*"):
+        if path.is_symlink():
+            raise FileExistsError("Appmappen inneholder en ukjent lenke.")
+        if path.is_dir():
+            continue
+        name = path.relative_to(destination).as_posix()
+        if name not in previous or not path.is_file() or path.stat().st_size > LIMIT:
+            raise FileExistsError("Appmappen inneholder ukjente filer.")
+        actual[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != previous:
+        raise FileExistsError("Den eksisterende pakken avviker fra forventet versjon.")
+
+
 def prepare(body, addons):
     if not hmac.compare_digest(hashlib.sha256(body).hexdigest(), EXPECTED):
         raise ValueError("Pakken har feil sjekksum.")
     destination = addons / APP
-    if os.path.lexists(destination):
-        raise FileExistsError("Appmappen finnes allerede.")
     with tempfile.TemporaryDirectory(prefix=".fmai-shadow-upload-", dir=addons) as work:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
             paths = set()
@@ -42,15 +74,18 @@ def prepare(body, addons):
         source = Path(work, APP)
         if not (source / "config.json").is_file():
             raise ValueError("Mangler appkonfigurasjon.")
-        # Reserve the fixed destination with mkdir before publishing its files.
-        # Existing directories, files and symlinks are refused.
-        destination.mkdir()
+        manifest = source / ".previous-files.json"
+        previous = json.loads(manifest.read_text())
+        manifest.unlink()
+        verify_previous(destination, previous)
+        backup = addons / ".fmai-shadow-backup-0.1.1"
+        if os.path.lexists(backup):
+            raise FileExistsError("En tidligere sikkerhetskopi finnes allerede.")
+        source.rename(backup)
         try:
-            for child in source.iterdir():
-                child.rename(destination / child.name)
-        except BaseException:
-            # Leave partial uploads visible for operator inspection. A retry
-            # cannot overwrite them or touch any neighboring app.
+            exchange(backup, destination)
+        except OSError:
+            backup.rename(source)
             raise
 
 
@@ -120,7 +155,7 @@ send.onclick = async () => {{
             except (OSError, tarfile.TarError) as error:
                 print(f"FMAI_SHADOW_UPLOAD_STORAGE {type(error).__name__} errno={getattr(error, 'errno', None)}", flush=True)
                 return self.reply(500, "Kunne ikke klargjøre appmappen.")
-            self.reply(200, "Pakken er lagt inn. Appbutikken kan nå oppdateres.")
+            self.reply(200, "Kildepakken er oppdatert. Appbutikken kan nå oppdateres.")
         finally:
             lock.release()
 
