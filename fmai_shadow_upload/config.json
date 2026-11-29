@@ -1,6 +1,6 @@
 {
   "name": "FMAI private shadow upload",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "slug": "fmai_shadow_upload",
   "description": "One-time ingress upload of the verified private shadow package",
   "arch": ["aarch64", "amd64"],

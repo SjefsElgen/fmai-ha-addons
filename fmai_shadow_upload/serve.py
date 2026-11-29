@@ -74,6 +74,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, f"""<!doctype html><meta charset=utf-8>
 <meta name=viewport content="width=device-width, initial-scale=1">
 <title>FMAI privat opplasting</title>
+<style>:root{{color-scheme:light dark}}body{{background:Canvas;color:CanvasText;font:1rem system-ui;margin:1.25rem}}button,input{{font:inherit;margin-block:.5rem}}</style>
 <h1>Legg inn privat skyggeapp</h1>
 <input id=file type=file accept=".gz"><button id=send>Last opp</button>
 <p id=result role=status></p>
@@ -86,11 +87,11 @@ send.onclick = async () => {{
  send.disabled = true;
  try {{
   const response = await fetch('./upload', {{
-   method:'POST', headers:{{'X-FMAI-Nonce':'{nonce}',
-   'Content-Type':'application/octet-stream'}}, body:file.files[0]
+   method:'POST', body:new Blob(['{nonce}', file.files[0]], {{type:'application/octet-stream'}})
   }});
   result.textContent = await response.text();
- }} catch {{ result.textContent = 'Kunne ikke bekrefte opplastingen.'; }}
+  if (!response.ok) send.disabled = false;
+ }} catch {{ result.textContent = 'Kunne ikke bekrefte opplastingen.'; send.disabled = false; }}
 }};
 </script>""", "text/html; charset=utf-8")
 
@@ -101,16 +102,19 @@ send.onclick = async () => {{
         if not lock.acquire(blocking=False):
             return self.reply(409, "En opplasting pågår.")
         try:
-            header = self.headers.get("X-FMAI-Nonce", "")
-            if not nonce or not header.isascii() or not hmac.compare_digest(header, nonce):
-                return self.reply(403, "Opplastingen er ikke godkjent.")
             length = self.headers.get("Content-Length", "")
-            if not length.isascii() or not length.isdecimal() or int(length) > LIMIT:
-                return self.reply(413, "Pakken er for stor.")
+            if not length.isascii() or not length.isdecimal() or len(length) > 6:
+                return self.reply(413, "Ugyldig pakkestørrelse.")
+            size = int(length)
+            if not nonce or not len(nonce) < size <= LIMIT + len(nonce):
+                return self.reply(409, "Åpne skjemaet på nytt.")
             self.connection.settimeout(10)
-            nonce = ""
+            body = self.rfile.read(size)
+            if not hmac.compare_digest(body[:len(nonce)], nonce.encode()):
+                return self.reply(403, "Åpne skjemaet på nytt og prøv igjen.")
             try:
-                prepare(self.rfile.read(int(length)), Path("/addons"))
+                prepare(body[len(nonce):], Path("/addons"))
+                nonce = ""
             except (FileExistsError, ValueError) as error:
                 return self.reply(409, str(error))
             except (OSError, tarfile.TarError):
