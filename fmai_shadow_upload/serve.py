@@ -113,11 +113,12 @@ send.onclick = async () => {{
             if not hmac.compare_digest(body[:len(nonce)], nonce.encode()):
                 return self.reply(403, "Åpne skjemaet på nytt og prøv igjen.")
             try:
-                prepare(body[len(nonce):], Path("/addons"))
+                prepare(body[len(nonce):], Path("/local_apps"))
                 nonce = ""
             except (FileExistsError, ValueError) as error:
                 return self.reply(409, str(error))
-            except (OSError, tarfile.TarError):
+            except (OSError, tarfile.TarError) as error:
+                print(f"FMAI_SHADOW_UPLOAD_STORAGE {type(error).__name__} errno={getattr(error, 'errno', None)}", flush=True)
                 return self.reply(500, "Kunne ikke klargjøre appmappen.")
             self.reply(200, "Pakken er lagt inn. Appbutikken kan nå oppdateres.")
         finally:
