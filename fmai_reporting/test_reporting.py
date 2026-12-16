@@ -112,3 +112,16 @@ class Local(unittest.TestCase):
         for i in range(3):
             self.c.pattern(self.r,10+i,self.now+1000+i*30000)
         self.assertIsNotNone(self.r["normalized_at"])
+
+    def test_pilot_follows_first_live_candidate_until_attempt(self):
+        other = dict(device(),ieee_address="0x"+"2"*16,friendly_name="sleeping")
+        self.c.state["pilots"] = {}
+        self.c.discover([other,device()],self.now)
+        self.assertEqual(self.c.state["pilots"]["WSDCGQ12LM"],"2"*16)
+        self.wake(retained=True)
+        self.assertFalse(self.cmd)
+        self.wake()
+        self.assertEqual(self.c.state["pilots"]["WSDCGQ12LM"],"1"*16)
+        self.assertEqual(self.cmd[-1][1]["id"],"0x"+"1"*16)
+        self.c.discover([other,device()],self.now)
+        self.assertEqual(self.c.state["pilots"]["WSDCGQ12LM"],"1"*16)
