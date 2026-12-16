@@ -1,0 +1,247 @@
+"""State owned by the MQTT loop. No I/O except command dispatch on wake."""
+import re
+import time
+import uuid
+from datetime import datetime
+
+PILOTS = {"WSDCGQ12LM", "SNZB-02P"}
+MODELS = PILOTS | {"SNZB-02DR2", "SNZB-02UL", "SNZB-02WD", "TH01", "TH09Z", "TS0201", "ZY-ZTH02"}
+ATTR = {"temperature": ("msTemperatureMeasurement", 0x29, 10),
+        "humidity": ("msRelativeHumidity", 0x21, 100)}
+BASE = "zigbee2mqtt/"
+REQUEST = BASE + "bridge/request/device/reporting/"
+RESPONSE = BASE + "bridge/response/device/reporting/"
+
+
+def values(low, high, change):
+    return dict(min_seconds=low, max_seconds=high, change_threshold=change)
+
+
+def timestamp(value):
+    dt = datetime.fromisoformat(value)
+    if not dt.tzinfo:
+        raise ValueError("Timezone required")
+    return int(dt.timestamp()*1000)
+
+
+def channels(devices):
+    for d in devices:
+        definition = d.get("definition") or {}
+        model = definition.get("model")
+        ieee = d.get("ieee_address", "").lower().removeprefix("0x")
+        if (d.get("disabled") or not re.fullmatch("[0-9a-f]{16}", ieee)
+                or model not in MODELS or d.get("type") == "Coordinator"):
+            continue
+        def properties(items):
+            for item in items:
+                yield item.get("property")
+                yield from properties(item.get("features", []))
+        features = set(properties(definition.get("exposes", [])))
+        if features.intersection({"presence", "occupancy", "power", "energy", "contact", "motion"}):
+            continue
+        for ep, data in d["endpoints"].items():
+            if not ep.isdecimal() or not 1 <= int(ep) <= 240:
+                continue
+            for metric, (cluster, _, delta) in ATTR.items():
+                if cluster not in data["clusters"]["input"]:
+                    continue
+                configs = [c for c in data.get("configured_reportings", [])
+                           if c["cluster"] == cluster and c["attribute"] in ("measuredValue", 0)]
+                c = configs[0] if len(configs) == 1 else {}
+                yield dict(ieee=ieee, endpoint=int(ep), metric=metric, model=model,
+                           name=d["friendly_name"], cluster=cluster,
+                           firmware=d.get("software_build_id") or d.get("date_code"),
+                           ready=d.get("supported") and d.get("interview_completed"),
+                           desired=values(30, 300, delta),
+                           cache=values(c.get("minimum_report_interval"), c.get("maximum_report_interval"),
+                                        c.get("reportable_change")))
+
+
+class Controller:
+    def __init__(self, state, scope, send, event):
+        self.state, self.scope, self.send, self.event = state, scope, send, event
+        self.rows = state.setdefault("rows", {})
+        self.topics, self.pending = {}, {}
+        self.online = self.version = False
+        self.next_send = 0
+        self.started = int(time.time()*1000)
+        for r in self.rows.values():
+            if r.pop("sending", None):
+                r.update(action="read", error="Omstart under kommando")
+
+    def incident(self, r, kind, now, close=False):
+        active = r.setdefault("active", {})
+        if close and kind not in active:
+            return
+        if kind not in active:
+            active[kind] = dict(id=uuid.uuid4().hex, kind=kind, detected_at=now,
+                                before=r.get("actual"), attempts=0, error=r.get("error"),
+                                **{k:r[k] for k in ("ieee","name","model","firmware","endpoint","metric","desired")})
+        e = active[kind]
+        if close:
+            e.update(healed_at=now, duration_ms=now-e["detected_at"], after=r.get("actual"))
+            r["last"] = active.pop(kind)
+        self.event(dict(e, observed_at=now, revision=uuid.uuid4().hex))
+
+    def invalidate(self, r):
+        self.pending.pop(r.pop("sending", None), None)
+        r.update(action="read", due=0, verified_at=None, actual=None, failures=0, unsupported=False)
+
+    def discover(self, devices, now, retained=False):
+        current, topics = {}, {}
+        for p in channels(devices):
+            key = f"{p['ieee']}:{p['endpoint']}:{p['metric']}"
+            r = self.rows.get(key, {})
+            if any(r.get(k) != p[k] for k in ("model","firmware","ready","desired")):
+                self.invalidate(r)
+            if r.get("cache") != p["cache"]:
+                self.event(dict(p, kind="cached_configuration", observed_at=now,
+                                revision=uuid.uuid4().hex, values=p["cache"]))
+                if r.get("actual") and not r.get("sending") and not r.get("unsupported"):
+                    r.update(action="read", due=0)
+            r.update(p)
+            current[key] = r
+            topics.setdefault(BASE+r["name"], []).append(r)
+        for key in self.rows.keys()-current.keys():
+            old = self.rows[key]
+            self.invalidate(old)
+            for e in old.get("active",{}).values():
+                self.event(dict(e, retired_at=now, observed_at=now, revision=uuid.uuid4().hex))
+        self.rows = self.state["rows"] = current
+        self.topics = topics
+        self.state["cached_at"] = now
+        self.state["cache_retained"] = retained
+        pilots = self.state.setdefault("pilots", {})
+        for model in PILOTS:
+            candidates = [r for r in current.values() if r["model"] == model and r["ready"]]
+            if candidates and pilots.get(model) not in {r["ieee"] for r in candidates}:
+                pilots[model] = min(candidates, key=lambda r:r["cache"] == r["desired"])["ieee"]
+
+    def fail(self, r, now, error, unsupported=False):
+        count = r["failures"] + 1
+        # A lost configure response might hide a successful write. Read first.
+        r.update(action="read", error=error, failures=count, unsupported=unsupported,
+                 due=now+min(21600000, 30000*2**min(10,count-1)))
+        if "drift" in r.get("active", {}):
+            r["active"]["drift"]["error"] = error
+        self.incident(r, "unsupported" if unsupported else "communication", now)
+        r["active"]["unsupported" if unsupported else "communication"]["error"] = error
+
+    def wake(self, topic, body, now, start, retained=False, duplicate=False):
+        rows = self.topics.get(topic)
+        if not rows or retained or duplicate or not self.online:
+            return
+        meta = body.get("__fmai_journal", {}).get("meta", {})
+        if (meta.get("topic") != topic or meta.get("basis") != "publication" or meta.get("retain")
+                or meta.get("source", {}).get("kind") != "device" or not body.get("last_seen")):
+            return
+        seen = timestamp(body["last_seen"])
+        published = timestamp(meta["at"])
+        if not (self.started <= published <= now+500 and -500 <= now-seen <= 4000
+                and -500 <= now-published <= 3000):
+            return
+        rows = [r for r in rows if r["ieee"] == meta["source"]["id"]]
+        if not rows or seen <= rows[0].get("seen", 0):
+            return
+        if meta["epoch"] == rows[0].get("epoch") and int(meta["sequence"]) <= rows[0]["sequence"]:
+            return
+        for r in rows:
+            r.update(seen=seen, epoch=meta["epoch"], sequence=int(meta["sequence"]))
+        if (self.version and self.scope != "observe" and now >= self.next_send and len(self.pending)<2
+                and not any(r.get("sending") for r in rows)
+                and (self.scope == "all" or rows[0]["ieee"] in self.state["pilots"].values())):
+            due = [r for r in rows if r["ready"] and not r["unsupported"] and now >= r["due"]]
+            if due:
+                r = min(due, key=lambda x:(x["action"] != "configure", x.get("attempt_at",0)))
+                self.dispatch(r, now, start)
+        for r in rows:
+            self.pattern(r, body.get(r["metric"]), now)
+
+    def dispatch(self, r, now, start):
+        tx = uuid.uuid4().hex
+        op = r["action"]
+        cmd = dict(id="0x"+r["ieee"], endpoint=r["endpoint"], cluster=r["cluster"], transaction=tx)
+        if op == "read":
+            cmd["configs"] = [dict(attribute="measuredValue")]
+        else:
+            cmd.update(attribute="measuredValue", minimum_report_interval=30,
+                       maximum_report_interval=300, reportable_change=r["desired"]["change_threshold"])
+        self.next_send = now+1500
+        r.update(attempt_at=now, command=op)
+        if not self.send(REQUEST+op, cmd):
+            self.fail(r, now, "MQTT frakoblet")
+            return
+        r.update(sending=tx, latency_ms=round((time.perf_counter_ns()-start)/1e6, 3))
+        self.pending[tx] = r
+        if op == "configure":
+            e = r["active"]["drift"]
+            e.update(attempts=e["attempts"]+1, last_attempt_at=now)
+            self.incident(r, "drift", now)
+
+    def response(self, topic, b, now):
+        tx = b.get("transaction")
+        r = self.pending.get(tx)
+        if not r or topic != RESPONSE+r["command"]:
+            return
+        self.pending.pop(tx)
+        r.pop("sending")
+        d = b.get("data") or {}
+        if now-r["attempt_at"] > 20000 or b.get("status") != "ok":
+            return self.fail(r, now, str(b.get("error") or "Utløpt svar")[:160])
+        if (not isinstance(d,dict) or d.get("id") != "0x"+r["ieee"] or d.get("endpoint") != r["endpoint"]
+                or d.get("cluster") != r["cluster"]):
+            return self.fail(r, now, "Feil svaradresse")
+        if r["command"] == "configure":
+            if (d.get("attribute") != "measuredValue" or
+                values(d.get("minimum_report_interval"),d.get("maximum_report_interval"),
+                       d.get("reportable_change")) != r["desired"]):
+                return self.fail(r, now, "Ugyldig konfigureringssvar")
+            r.update(accepted_at=now, action="read", due=now)
+            return
+        cs = d.get("configs")
+        c = cs[0] if isinstance(cs,list) and len(cs)==1 and isinstance(cs[0],dict) else {}
+        if c.get("direction") != 0 or c.get("attrId") != 0:
+            return self.fail(r, now, "Feil ZCL-attributt")
+        if c.get("status") != 0:
+            return self.fail(r, now, "ZCL "+str(c.get("status")), c.get("status") in (0x86,0x8c,0x81))
+        actual = values(c.get("minRepIntval"), c.get("maxRepIntval"), c.get("repChange"))
+        if c.get("dataType") != ATTR[r["metric"]][1] or not all(type(v) is int and 0<=v<=65535 for v in actual.values()):
+            return self.fail(r, now, "Ugyldig ZCL-datatype eller verdi")
+        r.update(verified_at=now, actual=actual, error=None, failures=0)
+        for kind in ("communication","unsupported"):
+            self.incident(r, kind, now, True)
+        if actual != r["desired"]:
+            self.incident(r, "drift", now)
+            attempts = r["active"]["drift"]["attempts"]
+            r.update(action="configure", due=now+(min(21600000,60000*2**min(attempts,9)) if attempts else 0))
+        else:
+            self.incident(r, "drift", now, True)
+            r.update(action="read", due=now+21600000)
+
+    def pattern(self, r, value, now):
+        # A repeated attribute in a composite payload might be cache.
+        if type(value) not in (int,float) or value == r.get("value"):
+            return
+        prev = r.get("changed")
+        r.update(value=value, changed=now)
+        gap = now-prev if prev else None
+        r["rapid"] = r.get("rapid",0)+1 if gap and gap < 24000 else 0
+        if r["rapid"] == 4:
+            self.incident(r,"rapid",now)
+        elif gap and 24000 <= gap <= 375000:
+            self.incident(r,"rapid",now,True)
+
+    def tick(self, now):
+        for tx,r in list(self.pending.items()):
+            if now-r["attempt_at"] >= 20000:
+                self.pending.pop(tx)
+                r.pop("sending")
+                self.fail(r, now, "Intet svar innen 20 s")
+        if self.online and self.version:
+            for r in self.rows.values():
+                if now-max(self.started,r.get("seen",0)) > 375000:
+                    if "silent" not in r.get("active",{}):
+                        self.incident(r,"silent",now)
+                elif r.get("seen",0) >= self.started:
+                    self.incident(r,"silent",now,True)
+
