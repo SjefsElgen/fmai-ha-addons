@@ -127,6 +127,26 @@ class Controller:
         self.incident(r, "unsupported" if unsupported else "communication", now)
         r["active"]["unsupported" if unsupported else "communication"]["error"] = error
 
+    def eligible(self, row, now):
+        if not row["ready"] or row["unsupported"] or row["due"] > now:
+            return False
+        if row["action"] == "read":
+            return True
+        # Only a recent read on this physical channel authorizes a change.
+        if not row.get("verified_at") or now-row["verified_at"] > 21600000:
+            row["action"] = "read"
+            return True
+        # One outstanding repair per model/firmware/attribute until readback.
+        for peer in self.rows.values():
+            if peer is row or any(peer[k]!=row[k] for k in ("model","firmware","metric")):
+                continue
+            if peer.get("unsupported"):
+                continue
+            event = peer.get("active",{}).get("drift",{})
+            if event.get("attempts") and now-event["last_attempt_at"] < 21600000:
+                return False
+        return True
+
     def wake(self, topic, body, now, start, retained=False, duplicate=False):
         rows = self.topics.get(topic)
         if not rows or retained or duplicate or not self.online:
@@ -160,7 +180,7 @@ class Controller:
         if (self.version and self.scope != "observe" and now >= self.next_send and len(self.pending)<2
                 and not any(r.get("sending") for r in rows)
                 and (self.scope == "all" or rows[0]["ieee"] in self.state["pilots"].values())):
-            due = [r for r in rows if r["ready"] and not r["unsupported"] and now >= r["due"]]
+            due = [r for r in rows if self.eligible(r, now)]
             if due:
                 r = min(due, key=lambda x:("drift" not in x.get("active",{}), x.get("attempt_at",0)))
                 self.dispatch(r, now, start)
@@ -197,7 +217,7 @@ class Controller:
         r.pop("sending")
         d = b.get("data") or {}
         if now-r["attempt_at"] > 20000 or b.get("status") != "ok":
-            return self.fail(r, now, str(b.get("error") or "Utløpt svar")[:160])
+            return self.fail(r, now, str(b.get("error") or "Utløpt svar").split(" failed (")[-1][-160:])
         if (not isinstance(d,dict) or d.get("id") != "0x"+r["ieee"] or d.get("endpoint") != r["endpoint"]
                 or d.get("cluster") != r["cluster"]):
             return self.fail(r, now, "Feil svaradresse")
