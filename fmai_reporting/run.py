@@ -18,6 +18,7 @@ encode = lambda data: json.dumps(data,separators=(",",":"),allow_nan=False)
 
 
 def store(db, client):
+    previous = {}
     while True:
         state, batch, ack, summary = jobs.get()
         with db:
@@ -27,18 +28,30 @@ def store(db, client):
             db.execute("INSERT OR REPLACE INTO current VALUES(1,?)",(state,))
         if summary:
             data = json.loads(state)
-            data["events"] = [json.loads(e) for e, in db.execute("SELECT payload FROM history WHERE sent=0 ORDER BY rowid LIMIT 20")]
+            data["events"] = [json.loads(e) for e, in db.execute("SELECT payload FROM history WHERE sent=0 ORDER BY json_extract(payload,'$.kind')='cached_configuration',rowid LIMIT 20")]
             data["disk_bytes"] = Path("/data/status.db").stat().st_size
             rows = list(data.pop("rows").values())
             data["rows"] = rows
             data.update(summary)
             client.publish(STATUS, encode(data), qos=1, retain=True)
-            print("status", summary, len(rows), "channels", data["disk_bytes"], "bytes")
+            print("status", summary, len(rows), "channels", data["disk_bytes"], "bytes",
+                  "OK",sum(r["desired"]==r.get("actual") and summary["at"]-r["verified_at"]<43200000 for r in rows),
+                  "drift",sum("drift" in r.get("active",{}) for r in rows),
+                  "unsupported",sum(bool(r.get("unsupported")) for r in rows),
+                  "silent",len({r["ieee"] for r in rows if "silent" in r.get("active",{})}),
+                  "normalized",sum(bool(r.get("normalized_at")) for r in rows),
+                  "awaiting ACK",len(data["events"]))
             for r in rows:
-                if r.get("attempt_at") or r.get("active"):
-                    print(r["name"],r["model"],r["firmware"],r["metric"],r.get("command"),
+                key = (r["ieee"],r["endpoint"],r["metric"])
+                change = (r.get("attempt_at"),r.get("verified_at"),r.get("error"),r.get("normalized_at"),
+                          r.get("accepted_at"),list(r.get("active",{})))
+                if previous.get(key)!=change and (r.get("attempt_at") or r.get("active")):
+                    last = r.get("last",{})
+                    print(r["name"],r["model"],repr(r["firmware"]),r["metric"],r.get("command"),
                           r.get("wire_ms"),"ms",r.get("actual"),r.get("error"),list(r.get("active",{})),
-                          r.get("last",{}).get("duration_ms"))
+                          last.get("detected_at"),last.get("healed_at"),last.get("duration_ms"),
+                          "normalized",r.get("normalized_at"))
+                previous[key] = change
 
 
 def main():
