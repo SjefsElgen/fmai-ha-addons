@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 
 PILOTS = {"WSDCGQ12LM", "SNZB-02P"}
-MODELS = PILOTS | {"SNZB-02DR2", "SNZB-02UL", "SNZB-02WD", "TH01", "TH09Z", "TS0201", "ZY-ZTH02"}
+MODELS = PILOTS | {"SNZB-02D", "SNZB-02DR2", "SNZB-02UL", "SNZB-02WD", "TH01", "TH09Z", "TS0201", "ZY-ZTH02"}
 ATTR = {"temperature": ("msTemperatureMeasurement", 0x29, 10),
         "humidity": ("msRelativeHumidity", 0x21, 100)}
 BASE = "zigbee2mqtt/"
@@ -146,13 +146,15 @@ class Controller:
         if meta["epoch"] == rows[0].get("epoch") and int(meta["sequence"]) <= rows[0]["sequence"]:
             return
         for r in rows:
+            if r.get("seen",0) >= self.started:
+                r["contact_gap_ms"] = seen-r["seen"]
             r.update(seen=seen, epoch=meta["epoch"], sequence=int(meta["sequence"]))
         if (self.version and self.scope != "observe" and now >= self.next_send and len(self.pending)<2
                 and not any(r.get("sending") for r in rows)
                 and (self.scope == "all" or rows[0]["ieee"] in self.state["pilots"].values())):
             due = [r for r in rows if r["ready"] and not r["unsupported"] and now >= r["due"]]
             if due:
-                r = min(due, key=lambda x:(x["action"] != "configure", x.get("attempt_at",0)))
+                r = min(due, key=lambda x:("drift" not in x.get("active",{}), x.get("attempt_at",0)))
                 self.dispatch(r, now, start)
         for r in rows:
             self.pattern(r, body.get(r["metric"]), now)
@@ -215,6 +217,9 @@ class Controller:
             attempts = r["active"]["drift"]["attempts"]
             r.update(action="configure", due=now+(min(21600000,60000*2**min(attempts,9)) if attempts else 0))
         else:
+            if "drift" in r.get("active",{}):
+                r["normalized_at"] = None
+                r["normal_gaps"] = 0
             self.incident(r, "drift", now, True)
             r.update(action="read", due=now+21600000)
 
@@ -225,8 +230,14 @@ class Controller:
         prev = r.get("changed")
         r.update(value=value, changed=now)
         gap = now-prev if prev else None
-        r["rapid"] = r.get("rapid",0)+1 if gap and gap < 24000 else 0
+        r["rapid"] = r.get("rapid",0)+1 if gap and 0 < gap < 24000 else 0
+        if (r.get("actual")==r["desired"] and prev and prev>=self.started
+                and prev>=r["verified_at"] and not r.get("normalized_at")):
+            r["normal_gaps"] = r.get("normal_gaps",0)+1 if 24000<=gap<=375000 else 0
+            if r["normal_gaps"] >= 2:
+                r["normalized_at"] = now
         if r["rapid"] == 4:
+            r.update(normalized_at=None,normal_gaps=0)
             self.incident(r,"rapid",now)
         elif gap and 24000 <= gap <= 375000:
             self.incident(r,"rapid",now,True)
@@ -241,6 +252,7 @@ class Controller:
             for r in self.rows.values():
                 if now-max(self.started,r.get("seen",0)) > 375000:
                     if "silent" not in r.get("active",{}):
+                        r.update(normalized_at=None,normal_gaps=0)
                         self.incident(r,"silent",now)
                 elif r.get("seen",0) >= self.started:
                     self.incident(r,"silent",now,True)

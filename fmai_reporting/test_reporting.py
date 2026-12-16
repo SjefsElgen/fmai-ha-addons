@@ -56,7 +56,7 @@ class Local(unittest.TestCase):
         self.wake()
         self.reply()
         self.assertEqual(self.r["last"]["id"],e["id"])
-        self.assertEqual(self.r["last"]["duration_ms"],90000)
+        self.assertEqual(self.r["last"]["duration_ms"],60000)
         self.assertEqual(self.r["last"]["attempts"],1)
         self.wake()
         self.assertEqual(len(self.cmd),4)
@@ -96,3 +96,19 @@ class Local(unittest.TestCase):
         self.c.tick(self.now)
         self.assertFalse(self.r["active"])
 
+
+    def test_screen_and_verification_priority(self):
+        self.c.scope = 'all'
+        self.c.discover([device("SNZB-02D")],self.now)
+        self.assertEqual(len(self.c.rows),2)
+        self.wake()
+        self.reply(3600)
+        self.wake()
+        self.reply()
+        self.wake()
+        self.assertEqual(self.cmd[-1][1]["cluster"],"msTemperatureMeasurement")
+        self.reply()
+        self.assertIsNone(self.r.get("normalized_at"))
+        for i in range(3):
+            self.c.pattern(self.r,10+i,self.now+1000+i*30000)
+        self.assertIsNotNone(self.r["normalized_at"])
