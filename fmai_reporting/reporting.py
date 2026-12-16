@@ -149,6 +149,14 @@ class Controller:
             if r.get("seen",0) >= self.started:
                 r["contact_gap_ms"] = seen-r["seen"]
             r.update(seen=seen, epoch=meta["epoch"], sequence=int(meta["sequence"]))
+        # Prefer a live drift candidate over an untried, silent pilot.
+        model = rows[0]["model"]
+        if (self.scope == "pilot" and model in PILOTS and rows[0]["ready"]
+                and self.state["pilots"].get(model) != rows[0]["ieee"]
+                and any(r["cache"] != r["desired"] for r in rows)):
+            chosen = self.state["pilots"].get(model)
+            if not any(r["ieee"] == chosen and r.get("attempt_at") for r in self.rows.values()):
+                self.state["pilots"][model] = rows[0]["ieee"]
         if (self.version and self.scope != "observe" and now >= self.next_send and len(self.pending)<2
                 and not any(r.get("sending") for r in rows)
                 and (self.scope == "all" or rows[0]["ieee"] in self.state["pilots"].values())):

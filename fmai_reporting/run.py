@@ -40,7 +40,8 @@ def store(db, client):
                   "unsupported",sum(bool(r.get("unsupported")) for r in rows),
                   "silent",len({r["ieee"] for r in rows if "silent" in r.get("active",{})}),
                   "normalized",sum(bool(r.get("normalized_at")) for r in rows),
-                  "awaiting ACK",len(data["events"]))
+                  "awaiting ACK",db.execute("SELECT count(*) FROM history WHERE sent=0").fetchone()[0],
+                  "pilots",sorted({r["name"] for r in rows if r["ieee"] in data["pilots"].values()}))
             for r in rows:
                 key = (r["ieee"],r["endpoint"],r["metric"])
                 change = (r.get("attempt_at"),r.get("verified_at"),r.get("error"),r.get("normalized_at"),
