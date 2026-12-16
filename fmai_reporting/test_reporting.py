@@ -125,3 +125,21 @@ class Local(unittest.TestCase):
         self.assertEqual(self.cmd[-1][1]["id"],"0x"+"1"*16)
         self.c.discover([other,device()],self.now)
         self.assertEqual(self.c.state["pilots"]["WSDCGQ12LM"],"1"*16)
+
+    def test_model_gate_never_prevents_read_and_requires_fresh_evidence(self):
+        other = dict(device(),ieee_address="0x"+"2"*16,friendly_name="other")
+        self.c.discover([device(),other],self.now)
+        peer = list(self.c.rows.values())[2]
+        self.wake()
+        self.reply(3600)
+        self.wake()
+        self.assertTrue(self.c.eligible(peer,self.now))
+        peer.update(action="configure",verified_at=self.now)
+        self.assertFalse(self.c.eligible(peer,self.now))
+        self.reply()
+        self.assertFalse(self.c.eligible(peer,self.now))
+        self.wake()
+        self.reply()
+        self.assertTrue(self.c.eligible(peer,self.now))
+        self.assertTrue(self.c.eligible(peer,self.now+21600001))
+        self.assertEqual(peer["action"],"read")

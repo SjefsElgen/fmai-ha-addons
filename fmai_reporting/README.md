@@ -11,3 +11,5 @@ sha256sum /tmp/fmai_reporting-*/fmai_reporting-*.tar.gz
 ```
 
 Check provenance.json against that SHA and the Supervisor repository before installation. Supervisor builds Dockerfile. The first release defaults to one pilot per model. Compare readbacks, attempts and wire time in the app log before enabling all. Observe disables commands. Stop and disable auto start for rollback, retaining /data/status.db. Never stop the broker or the journal. Only FMAI should consume the private retained status and acknowledge archived revisions. Restrict broker access to trusted clients.
+
+Version 0.1.3 requires recent channel-specific readback, including after a delayed retry. In all mode only one pending repair per model, firmware and metric can proceed within a six-hour check window. A missing ACK does not release peers. Reads remain independent. MQTT delivery errors are not evidence of unsupported ZCL. Use Supervisor logs for radio latency, repair timestamps and local backlog. To roll back, stop this app and restore the verified predecessor with its existing volume. All 0.1 releases share the same database schema.
