@@ -61,7 +61,8 @@ def main():
     CREATE TABLE IF NOT EXISTS history(revision TEXT PRIMARY KEY,payload TEXT,sent INTEGER);
     CREATE INDEX IF NOT EXISTS unsent ON history(sent) WHERE sent=0;""")
     state = json.loads((db.execute("SELECT state FROM current").fetchone() or ["{}"])[0])
-    scope = json.loads(Path("/data/options.json").read_text())["scope"]
+    options = json.loads(Path("/data/options.json").read_text())
+    scope = options["scope"]
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, clean_session=True)
     client.max_queued_messages_set(4)
     outgoing = {}
@@ -81,6 +82,9 @@ def main():
     received = 0
     client.on_publish = sent
     app = Controller(state,scope,publish,events.append)
+    pins = options.get("plug_pins", [])
+    if len({p["name"] for p in pins}) == len({p["ieee"] for p in pins}) == len(pins):
+        app.pins = {p["name"]:p for p in pins}
     worker = threading.Thread(target=store,args=(db,client),daemon=True)
     worker.start()
     next_status = 0
@@ -99,6 +103,11 @@ def main():
         if reason == 0:
             outgoing.clear()
             app.started = clock()
+            app.plug_pending = None
+            app.plug_topics.clear()
+            for plug in state.get("plugs", {}).values():
+                for ch in plug["channels"].values():
+                    ch.pop("confirm", None)
             app.online = app.version = False
             client.subscribe([(BASE+"#",0),(ACK,1)])
             print("Connected",scope)
@@ -108,7 +117,7 @@ def main():
         received = start = time.perf_counter_ns()
         topic, now = msg.topic, clock()
         try:
-            if topic not in app.topics and not topic.startswith((BASE+"bridge/",ACK)):
+            if topic not in app.topics and topic not in app.plug_topics and not topic.startswith((BASE+"bridge/",ACK)):
                 return
             body = json.loads(msg.payload)
             if topic == BASE+"bridge/devices" and isinstance(body,list):
@@ -126,11 +135,22 @@ def main():
                     app.response(topic,body,now)
                     save(report=True)
                 elif topic == BASE+"bridge/event" and body.get("type") in ("device_joined","device_interview","device_leave"):
+                    for plug in app.plug_topics.values():
+                        if body["data"]["ieee_address"]=="0x"+plug["ieee"]:
+                            plug["ready"] = False
+                            if app.plug_pending and app.plug_pending[1] is plug:
+                                app.plug_pending = None
+                            for ch in plug["channels"].values():
+                                ch.pop("confirm",None)
+                                ch["due"] = max(now+60000, ch.get("verified_at",0)+3600000)
                     for r in app.rows.values():
                         if body["data"]["ieee_address"]=="0x"+r["ieee"]:
                             app.invalidate(r)
                             r["ready"] = False
                     save()
+                elif topic in app.plug_topics:
+                    if app.plug_wake(topic,body,now):
+                        save()
                 elif topic in app.topics:
                     before = app.next_send
                     app.wake(topic,body,now,start)
