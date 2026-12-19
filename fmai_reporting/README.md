@@ -13,3 +13,31 @@ sha256sum /tmp/fmai_reporting-*/fmai_reporting-*.tar.gz
 Check provenance.json against that SHA and the Supervisor repository before installation. Supervisor builds Dockerfile. The first release defaults to one pilot per model. Compare readbacks, attempts and wire time in the app log before enabling all. Observe disables commands. Stop and disable auto start for rollback, retaining /data/status.db. Never stop the broker or the journal. Only FMAI should consume the private retained status and acknowledge archived revisions. Restrict broker access to trusted clients.
 
 Version 0.1.3 requires recent channel-specific readback, including after a delayed retry. In all mode only one pending repair per model, firmware and metric can proceed within a six-hour check window. A missing ACK does not release peers. Reads remain independent. MQTT delivery errors are not evidence of unsupported ZCL. Use Supervisor logs for radio latency, repair timestamps and local backlog. To roll back, stop this app and restore the verified predecessor with its existing volume. All 0.1 releases share the same database schema.
+
+## 0.1.4 candidate for issue #6
+
+Observation only by default. The nine SP names have separate local counters
+in the existing snapshot, outside temperature/humidity rows and incidents.
+A repeated vector means equal power, current, voltage, energy and relay
+state. Other attributes may differ. Publication counts require a new
+journal sequence in the same epoch. They do not count RF packets, archive
+ACKs or unique Gold points. Reconnects and the periodic status checkpoint
+can leave gaps. No publication is altered or dropped from the journal.
+
+Keep plug_pins empty for passive observation. A private runtime pin for
+a physical read must exactly match friendly name, lowercase IEEE without
+0x, endpoint 1, Z2M vendor, model and software build. Set repair false.
+Use unknown for undocumented scales. Only all mode can send plug reads.
+Observe and pilot modes send no plug commands. Allow six hours after
+discovery. Check only on fresh contact. Firmware changes invalidate
+the match. Do not enrol a new device by name alone.
+
+No physical writes are enabled in this revision. VERIFIED_SCALES is
+empty by design. Before enabling any write, independently verify the
+multiplier and divisor on each physical attribute, confirm the converter
+mapping, gate dispatch on a durably recorded attempt and repeat recovery
+tests in workerd/Green as applicable. A synthetic test profile cannot
+be used as installation evidence. SP04 and SP08 require separate
+investigation of actual cadence. Never infer successful healing from a
+configure ACK or a rounded value. Rollback to 0.1.3 keeps the same
+status.db and journal. The prior reader ignores the extra status key.

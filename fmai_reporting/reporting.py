@@ -1,5 +1,6 @@
 """State owned by the MQTT loop. No I/O except command dispatch on wake."""
 import re
+import plugs
 import time
 import uuid
 from datetime import datetime
@@ -62,6 +63,12 @@ class Controller:
         self.state, self.scope, self.send, self.event = state, scope, send, event
         self.rows = state.setdefault("rows", {})
         self.topics, self.pending = {}, {}
+        self.plug_topics, self.pins = {}, {}
+        self.commit_plug_attempt = None
+        self.plug_pending = None
+        for row in state.get("plugs", {}).values():
+            for ch in row["channels"].values():
+                ch.pop("confirm", None)
         self.online = self.version = False
         self.next_send = 0
         self.started = int(time.time()*1000)
@@ -89,6 +96,8 @@ class Controller:
 
     def discover(self, devices, now, retained=False):
         current, topics = {}, {}
+        self.plug_pending = None
+        self.plug_topics = {BASE+n:r for n,r in plugs.discover(self.state, devices, now).items()}
         for p in channels(devices):
             key = f"{p['ieee']}:{p['endpoint']}:{p['metric']}"
             r = self.rows.get(key, {})
@@ -147,6 +156,41 @@ class Controller:
                 return False
         return True
 
+    def plug_wake(self, topic, body, now):
+        row = self.plug_topics[topic]
+        meta = body.get("__fmai_journal", {}).get("meta", {})
+        if (not self.online or meta.get("topic") != topic or meta.get("basis") != "publication"
+                or meta.get("retain") or meta.get("source", {}).get("kind") != "device"
+                or meta["source"].get("id") != row["ieee"] or not body.get("last_seen")):
+            return False
+        published = timestamp(meta["at"])
+        if not (self.started <= published <= now+500 and now-published <= 3000):
+            return False
+        if not plugs.observe(row,body,meta,now):
+            return False
+        if (not self.version or self.scope != "all" or self.pending or self.plug_pending
+                or now < self.next_send or not -500 <= now-timestamp(body["last_seen"]) <= 4000):
+            return False
+        pin = self.pins.get(row["name"])
+        for metric in sorted(row["channels"],key=lambda m:row["channels"][m]["due"]):
+            command = plugs.request(row,metric,pin,now)
+            if not command:
+                continue
+            op, cmd = command
+            self.next_send = now+1500
+            # request() already blocked this channel. Never put a configure on
+            # MQTT until the same FIFO writer has committed the attempt.
+            if op == "configure" and (not self.commit_plug_attempt or not self.commit_plug_attempt()):
+                ch = row["channels"][metric]
+                ch["error"] = "attempt_not_confirmed"
+                return True
+            self.plug_pending = (cmd["transaction"],row,metric,op,now)
+            if not self.send(REQUEST+op,cmd):
+                self.plug_pending = None
+                plugs.response(row,metric,op,{},now)
+            return True
+        return False
+
     def wake(self, topic, body, now, start, retained=False, duplicate=False):
         rows = self.topics.get(topic)
         if not rows or retained or duplicate or not self.online:
@@ -177,7 +221,7 @@ class Controller:
             chosen = self.state["pilots"].get(model)
             if not any(r["ieee"] == chosen and r.get("attempt_at") for r in self.rows.values()):
                 self.state["pilots"][model] = rows[0]["ieee"]
-        if (self.version and self.scope != "observe" and now >= self.next_send and len(self.pending)<2
+        if (self.version and self.scope != "observe" and now >= self.next_send and len(self.pending)+int(bool(self.plug_pending))<2
                 and not any(r.get("sending") for r in rows)
                 and (self.scope == "all" or rows[0]["ieee"] in self.state["pilots"].values())):
             due = [r for r in rows if self.eligible(r, now)]
@@ -210,6 +254,12 @@ class Controller:
 
     def response(self, topic, b, now):
         tx = b.get("transaction")
+        if self.plug_pending and self.plug_pending[0] == tx:
+            _, row, metric, op, at = self.plug_pending
+            if topic == RESPONSE+op:
+                self.plug_pending = None
+                plugs.response(row,metric,op,b if 0 <= now-at < 20000 else {},now)
+            return
         r = self.pending.get(tx)
         if not r or topic != RESPONSE+r["command"]:
             return
@@ -271,6 +321,10 @@ class Controller:
             self.incident(r,"rapid",now,True)
 
     def tick(self, now):
+        if self.plug_pending and now-self.plug_pending[-1] >= 20000:
+            _, row, metric, op, _ = self.plug_pending
+            self.plug_pending = None
+            plugs.response(row,metric,op,{},now)
         for tx,r in list(self.pending.items()):
             if now-r["attempt_at"] >= 20000:
                 self.pending.pop(tx)

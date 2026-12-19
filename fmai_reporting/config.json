@@ -1,7 +1,7 @@
 {
   "name": "FMAI lokal rapportering",
   "slug": "fmai_reporting",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Lokal ZCL-kontroll ved fersk Zigbee2MQTT-kontakt",
   "arch": [
     "aarch64",
@@ -14,9 +14,23 @@
     "mqtt:need"
   ],
   "options": {
-    "scope": "pilot"
+    "scope": "pilot",
+    "plug_pins": []
   },
   "schema": {
-    "scope": "list(pilot|all|observe)"
+    "scope": "list(pilot|all|observe)",
+    "plug_pins": [
+      {
+        "name": "str",
+        "ieee": "str",
+        "model": "str",
+        "vendor": "str",
+        "firmware": "str",
+        "endpoint": "int(1,1)",
+        "repair": "bool",
+        "power_scale": "str",
+        "current_scale": "str"
+      }
+    ]
   }
 }
