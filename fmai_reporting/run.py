@@ -20,12 +20,14 @@ encode = lambda data: json.dumps(data,separators=(",",":"),allow_nan=False)
 def store(db, client):
     previous = {}
     while True:
-        state, batch, ack, summary = jobs.get()
+        state, batch, ack, summary, committed = jobs.get()
         with db:
             if ack:
                 db.executemany("UPDATE history SET sent=1 WHERE revision=?", [(a,) for a in ack])
             db.executemany("INSERT OR IGNORE INTO history VALUES(?,?,0)", [(e["revision"],encode(e)) for e in batch])
             db.execute("INSERT OR REPLACE INTO current VALUES(1,?)",(state,))
+        if committed is not None:
+            committed.set()
         if summary:
             data = json.loads(state)
             data["events"] = [json.loads(e) for e, in db.execute("SELECT payload FROM history WHERE sent=0 ORDER BY json_extract(payload,'$.kind')='cached_configuration',rowid LIMIT 20")]
@@ -89,15 +91,22 @@ def main():
     worker.start()
     next_status = 0
 
-    def save(ack=None, report=False):
+    def save(ack=None, report=False, committed=None):
         nonlocal next_status
         now = clock()
         summary = None
         if report and app.topics:
             summary = dict(at=now, online=bool(app.online), compatible=bool(app.version), scope=scope)
             next_status = now+120000
-        jobs.put((encode(state),list(events),ack,summary))
+        jobs.put((encode(state),list(events),ack,summary,committed))
         events.clear()
+
+    def commit_plug_attempt():
+        committed = threading.Event()
+        save(committed=committed)
+        return committed.wait(timeout=1)
+
+    app.commit_plug_attempt = commit_plug_attempt
 
     def connect(client, userdata, flags, reason, properties):
         if reason == 0:

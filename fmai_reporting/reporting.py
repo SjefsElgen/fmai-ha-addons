@@ -64,6 +64,7 @@ class Controller:
         self.rows = state.setdefault("rows", {})
         self.topics, self.pending = {}, {}
         self.plug_topics, self.pins = {}, {}
+        self.commit_plug_attempt = None
         self.plug_pending = None
         for row in state.get("plugs", {}).values():
             for ch in row["channels"].values():
@@ -177,6 +178,12 @@ class Controller:
                 continue
             op, cmd = command
             self.next_send = now+1500
+            # request() already blocked this channel. Never put a configure on
+            # MQTT until the same FIFO writer has committed the attempt.
+            if op == "configure" and (not self.commit_plug_attempt or not self.commit_plug_attempt()):
+                ch = row["channels"][metric]
+                ch["error"] = "attempt_not_confirmed"
+                return True
             self.plug_pending = (cmd["transaction"],row,metric,op,now)
             if not self.send(REQUEST+op,cmd):
                 self.plug_pending = None

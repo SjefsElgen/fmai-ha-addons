@@ -84,6 +84,12 @@ class PlugEvidence(unittest.TestCase):
         self.r["channels"]["current"]["due"] += 4*plugs.DAY
         self.contact(plugs.DAY)
         self.read()
+        snapshots = []
+        def commit():
+            self.assertEqual(len(self.sent), 1)
+            snapshots.append(copy.deepcopy(self.c.state))
+            return True
+        self.c.commit_plug_attempt = commit
         self.contact()
         self.assertEqual(self.sent[-1][0],REQUEST+"configure")
         cmd = self.sent[-1][1]
@@ -91,7 +97,7 @@ class PlugEvidence(unittest.TestCase):
                           cmd["maximum_report_interval"],cmd["reportable_change"]),
                          ("activePower",60,120,5))
         self.c.tick(self.now+20001)
-        self.start(copy.deepcopy(self.c.state))
+        self.start(snapshots[0])
         self.c.pins["SP05"] = self.pin
         self.contact(90000)
         self.read(minRepIntval=60,maxRepIntval=120)
@@ -106,3 +112,19 @@ class PlugEvidence(unittest.TestCase):
         self.assertIsNone(plugs.request(self.r,"power",self.pin,self.now+plugs.DAY))
         self.c.discover([dict(self.d,friendly_name="SP03")],self.now)
         self.assertFalse(self.c.plug_topics)
+
+    @patch.dict(plugs.VERIFIED_SCALES,{("SONOFF","synthetic","2.0.2","power"):"1/10"})
+    def test_storage_timeout_prevents_configure(self):
+        self.c.pins["SP05"] = self.pin
+        self.r["channels"]["current"]["due"] += 4*plugs.DAY
+        self.contact(plugs.DAY)
+        self.read()
+        self.c.commit_plug_attempt = lambda: False
+        self.contact()
+        self.assertTrue(self.ch["blocked"])
+        self.assertEqual(self.ch["error"], "attempt_not_confirmed")
+        self.assertEqual(len(self.sent), 1)
+        self.contact(90000)
+        self.read()
+        self.contact()
+        self.assertEqual([t for t,d in self.sent], [REQUEST+"read"]*2)
