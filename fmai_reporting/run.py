@@ -7,6 +7,7 @@ import time
 import urllib.request
 from pathlib import Path
 import paho.mqtt.client as mqtt
+from traffic import Traffic
 from reporting import Controller, BASE, RESPONSE
 
 STATUS = "fmai/reporting/v1/status"
@@ -20,12 +21,14 @@ encode = lambda data: json.dumps(data,separators=(",",":"),allow_nan=False)
 def store(db, client):
     previous = {}
     while True:
-        state, batch, ack, summary, committed = jobs.get()
+        state, batch, ack, summary, committed, counts = jobs.get()
         with db:
             if ack:
                 db.executemany("UPDATE history SET sent=1 WHERE revision=?", [(a,) for a in ack])
             db.executemany("INSERT OR IGNORE INTO history VALUES(?,?,0)", [(e["revision"],encode(e)) for e in batch])
             db.execute("INSERT OR REPLACE INTO current VALUES(1,?)",(state,))
+            if counts is not None:
+                db.execute("INSERT OR REPLACE INTO current VALUES(2,?)",(counts,))
         if committed is not None:
             committed.set()
         if summary:
@@ -62,7 +65,7 @@ def main():
     db.executescript("""CREATE TABLE IF NOT EXISTS current(id INTEGER PRIMARY KEY,state TEXT);
     CREATE TABLE IF NOT EXISTS history(revision TEXT PRIMARY KEY,payload TEXT,sent INTEGER);
     CREATE INDEX IF NOT EXISTS unsent ON history(sent) WHERE sent=0;""")
-    state = json.loads((db.execute("SELECT state FROM current").fetchone() or ["{}"])[0])
+    state = json.loads((db.execute("SELECT state FROM current WHERE id=1").fetchone() or ["{}"])[0])
     options = json.loads(Path("/data/options.json").read_text())
     scope = options["scope"]
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, clean_session=True)
@@ -84,21 +87,28 @@ def main():
     received = 0
     client.on_publish = sent
     app = Controller(state,scope,publish,events.append)
+    counts = json.loads((db.execute("SELECT state FROM current WHERE id=2").fetchone() or ["{}"])[0])
+    traffic = Traffic(counts, lambda k,v: print("FMAI_TRAFFIC", k, encode(v)))
     pins = options.get("plug_pins", [])
     if len({p["name"] for p in pins}) == len({p["ieee"] for p in pins}) == len(pins):
         app.pins = {p["name"]:p for p in pins}
     worker = threading.Thread(target=store,args=(db,client),daemon=True)
     worker.start()
     next_status = 0
+    saved_hour = None
 
     def save(ack=None, report=False, committed=None):
-        nonlocal next_status
+        nonlocal next_status, saved_hour
         now = clock()
         summary = None
         if report and app.topics:
             summary = dict(at=now, online=bool(app.online), compatible=bool(app.version), scope=scope)
             next_status = now+120000
-        jobs.put((encode(state),list(events),ack,summary,committed))
+        hour = counts.get("hour", {}).get("start")
+        snapshot = None
+        if summary and hour is not None and hour != saved_hour:
+            snapshot, saved_hour = encode(counts), hour
+        jobs.put((encode(state),list(events),ack,summary,committed,snapshot))
         events.clear()
 
     def commit_plug_attempt():
@@ -111,6 +121,7 @@ def main():
     def connect(client, userdata, flags, reason, properties):
         if reason == 0:
             outgoing.clear()
+            traffic.connect(clock())
             app.started = clock()
             app.plug_pending = None
             app.plug_topics.clear()
@@ -126,12 +137,13 @@ def main():
         received = start = time.perf_counter_ns()
         topic, now = msg.topic, clock()
         try:
-            if topic not in app.topics and topic not in app.plug_topics and not topic.startswith((BASE+"bridge/",ACK)):
+            if topic not in traffic.topics and topic not in app.topics and topic not in app.plug_topics and not topic.startswith((BASE+"bridge/",ACK)):
                 return
             body = json.loads(msg.payload)
             if topic == BASE+"bridge/devices" and isinstance(body,list):
                 app.discover(body,now,msg.retain)
                 save(report=True)
+                traffic.discover(body, BASE)
             elif topic == BASE+"bridge/state":
                 app.online = body.get("state")=="online"
                 app.started = now
@@ -165,7 +177,9 @@ def main():
                     app.wake(topic,body,now,start)
                     if before != app.next_send or events:
                         save()
-        except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as e:
+            if isinstance(body, dict) and (topic in traffic.topics or topic == BASE+"bridge/logging"):
+                traffic.observe(topic,body,now,msg.retain,msg.dup,BASE)
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError) as e:
             print("Invalid MQTT payload",type(e).__name__)
 
     client.on_connect, client.on_message = connect, message

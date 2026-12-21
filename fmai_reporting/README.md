@@ -41,3 +41,11 @@ be used as installation evidence. SP04 and SP08 require separate
 investigation of actual cadence. Never infer successful healing from a
 configure ACK or a rounded value. Rollback to 0.1.3 keeps the same
 status.db and journal. The prior reader ignores the extra status key.
+
+### 0.1.5 – lokal trafikk (#6)
+
+FMAI_TRAFFIC viser en delprøve etter tilkobling og topp 12 ved time- og døgnskifte UTC. I hver rad står kort navn, modell, nye publikasjoner og lik nyttelast. Kilden er den eksisterende MQTT-abonnenten etter Z2M. Den ser ikke radioframes, lokalt undertrykte meldinger eller skyens ACK. Journalmarkøren brukes til klassifisering, signaturkontrollen ligger fortsatt i journalen. Ny betyr her ikke-retained publication med samsvarende enhet og emne og annen identitet enn forrige publikasjon. Identisk innhold uten journalfelt, last_seen og linkquality kan være legitimt. Ingenting filtreres. Tellere per felt angir tilstedeværelse og endring mot forrige sammenlignbare felt. Broens logg og MQTT publish telles separat.
+
+Bare aggregater i eksisterende current (id 2), ved første status per time. Ingen ny MQTT-publisering. Ved frakobling eller omstart er berørt tidsrom ufullstendig og siste deltime kan mangle. Sammenligningsverdier lever bare i minnet. To hele påfølgende timer med minst 120 publikasjoner og 60 % like gir én lokal high. To timer med minst 30 og under 90 publikasjoner eller under 40 % like (minimum 30) gir én recovered etter high. Dette er en diagnostisk terskel, ingen ZCL-profil. Bare eksisterende modellregler kan utløse fysisk kontroll. Tilbakeføring til 0.1.4 beholder ordinær tilstand i første rad og historikk. Ingen endring i journal, schema eller valg.
+
+Kjør python3 -B -m unittest i appmappen. Pakk fra publisert revisjon etter repoets README.
