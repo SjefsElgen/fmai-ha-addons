@@ -67,3 +67,38 @@ class Counts(unittest.TestCase):
         self.assertEqual(self.stats.data["hour"]["logging"],2)
         self.assertEqual(self.stats.data["day"]["echoes"],1)
         self.assertNotIn("secret",json.dumps(self.stats.data))
+
+    def test_daily_channels_include_devices_outside_top_without_payloads(self):
+        output = []
+        self.stats.log = lambda k,v: output.append(v) if k == "channels" else None
+        self.send(1, temperature=12, secret_field="private")
+        devices = [dict(DEVICE, ieee_address=f"{i:016x}", friendly_name=f"T{i:02d}") for i in range(14)]
+        self.stats.discover([DEVICE]+devices, BASE)
+        for d in devices:
+            topic = BASE+d["friendly_name"]
+            for seq in range(3):
+                meta = dict(topic=topic, basis="publication", source=dict(kind="device", id=d["ieee_address"]),
+                            epoch="one", sequence=seq)
+                self.stats.observe(topic, {"__fmai_journal":meta,"battery":83}, 2+seq, False, False, BASE)
+        self.send(2, now=23*HOUR, temperature=13, secret_field="private")
+        self.send(2, now=23*HOUR+1, dup=True, temperature=13)
+        self.stats.rotate(24*HOUR)
+        self.stats.rotate(24*HOUR+1)
+        self.assertEqual(len(output),15)
+        first = next(v for v in output if v["label"] == "SUN01")
+        self.assertTrue(first["complete"] and first["hour_complete"])
+        self.assertEqual(first["day"],[3,3,2,0,1,0,1,{"temperature":[2,1]}])
+        self.assertEqual(first["last_hour"],[2,2,1,0,1,0,1,{"temperature":[1,1]}])
+        self.assertIsNone(output[-1]["last_hour"])
+        for private in ("secret_field","private","1"*16,"__fmai_journal","last_seen"):
+            self.assertNotIn(private,json.dumps(output))
+
+    def test_daily_channels_never_pair_stale_hour_after_gap(self):
+        self.send(1, energy=0.123)
+        output = []
+        self.stats.log = lambda k,v: output.append(v) if k == "channels" else None
+        self.stats.connect(26*HOUR)
+        self.stats.rotate(26*HOUR)
+        self.assertFalse(output[0]["complete"])
+        self.assertFalse(output[0]["hour_complete"])
+        self.assertIsNone(output[0]["last_hour"])
