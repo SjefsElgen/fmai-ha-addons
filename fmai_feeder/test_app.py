@@ -144,10 +144,11 @@ class Capture(unittest.TestCase):
             run.assert_called_once()
 
     def test_failed_round_no_inference(self):
-        with patch('capture.collect',return_value=dict(error='incomplete')), patch('server.execute') as run:
+        with patch('capture.collect',return_value=dict(error='incomplete')), patch('time.sleep') as wait, patch('server.execute') as run:
             self.assertEqual(self.app.post('/capture',self.claim)['capture']['error'],'incomplete')
             self.assertEqual(self.app.post('/capture',self.claim)['error'],'cooldown')
             run.assert_not_called()
+            wait.assert_called_once_with(29.995)
 
     def test_order_and_limits(self):
         import capture
@@ -159,3 +160,12 @@ class Capture(unittest.TestCase):
         profile['K2']['entity']=profile['K1']['entity']
         with self.assertRaises(ValueError):
             capture.inventory(profile)
+
+    def test_control_time_window(self):
+        import capture
+        _,_,stamp,_,review=capture.admit(self.folder,dict(control=True),100999)
+        self.assertTrue(review)
+        self.assertEqual(stamp,70000)
+        for bad in [100000, 100000000, -100000000, '90000']:
+            with self.assertRaises(ValueError):
+                capture.admit(self.folder,dict(control=True,ordered_ms=bad),100999)

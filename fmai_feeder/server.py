@@ -75,7 +75,7 @@ class App:
             self.report = None
 
     def info(self):
-        return dict(version='0.3.1',machine=platform.machine(),available_kib=available(),
+        return dict(version='0.3.2',machine=platform.machine(),available_kib=available(),
                     cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
@@ -85,8 +85,14 @@ class App:
         if path=='/review':
             if not self.review or body.get('key') != self.review['key']:
                 raise ValueError()
-            thumb = self.review['images'].pop(body['camera'])
-            return dict(jpeg=base64.b64encode(thumb).decode())
+            thumb = self.review['images'][body['camera']]
+            start = body.get('offset', 0)
+            if type(start) is not int or not 0 <= start < len(thumb):
+                raise ValueError()
+            part = thumb[start:start+24000]
+            if start+len(part) == len(thumb):
+                del self.review['images'][body['camera']]
+            return dict(jpeg=base64.b64encode(part).decode(), size=len(thumb))
         if path=='/capture':
             if time.monotonic()-self.last < 180:
                 return dict(error='cooldown')
@@ -100,6 +106,12 @@ class App:
             self.review = {}
             self.report = None
             try:
+                # A recent recording may not yet be addressable. Wait once,
+                # without polling, while retaining the original event timestamp.
+                if not args[-1]:
+                    time.sleep(max(0, min(30, (args[2]+30000-capture.clock())/1000)))
+                    if available() < 950*1024:
+                        return dict(error='low_memory')
                 evidence = capture.collect(self.folder, *args)
                 thumbs = evidence.pop('thumbnails', {})
                 elapsed = round(1000*(time.monotonic()-self.last))

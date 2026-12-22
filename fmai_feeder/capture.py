@@ -108,8 +108,12 @@ def admit(folder, body, now):
     profile = json.loads(raw)
     options = inventory(profile)
     registry = sources(profile, options)
-    if body == {'control': True} and body['control'] is True:
-        return profile, options, now - 3500, dict.fromkeys(registry, CAP), True
+    if body.get('control') is True and set(body) <= {'control', 'ordered_ms'}:
+        # Whole UTC seconds match the working historical Protect card.
+        at = body.get('ordered_ms', now // 1000 * 1000 - 30000)
+        if type(at) is not int or not 5000 <= now - at <= 86400000:
+            raise ValueError('control time')
+        return profile, options, at, dict.fromkeys(registry, CAP), True
     stamp, limits = body.get('round'), body.get('limits')
     if (set(body) != {'round', 'limits', 'profile_sha256'} or type(stamp) is not int
             or not 0 <= now - stamp <= 5000 or type(limits) is not dict
