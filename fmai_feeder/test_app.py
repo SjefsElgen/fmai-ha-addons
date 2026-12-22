@@ -97,3 +97,54 @@ class Safety(unittest.TestCase):
         self.assertFalse(paired_views(cams,sizes,{}))
         self.assertFalse(paired_views(cams[:3],sizes[:3],profile))
         self.assertFalse(paired_views(cams,[[1600,1200]]*4,profile))
+
+
+class Capture(unittest.TestCase):
+    def setUp(self):
+        import json
+        d=tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.folder=Path(d.name)
+        self.app=App(self.folder)
+        (self.folder/'model').touch()
+        self.profile={f'K{i}':dict(size=[1920,1080],cells=[]) for i in range(4)}
+        raw=json.dumps(self.profile).encode()
+        (self.folder/'profile').write_bytes(raw)
+        self.options=dict(entry='demo',cameras=['camera.'+k.lower() for k in self.profile])
+        self.claim=dict(round=10000,limits=dict.fromkeys(self.profile,100),profile_sha256=hashlib.sha256(raw).hexdigest())
+        original=Path.read_bytes
+        for context in (patch.object(Path,'read_bytes',lambda p:json.dumps(self.options).encode()
+                         if str(p)=='/data/options.json' else original(p)),
+                        patch('server.available',return_value=1200000),
+                        patch('capture.clock',return_value=10005)):
+            context.start()
+            self.addCleanup(context.stop)
+
+    def test_bad_admission_before_network(self):
+        with patch('capture.collect') as collect:
+            for alteration in [dict(round=5004),dict(round=10006),dict(limits={}),
+                               dict(profile_sha256='wrong'),dict(entry='foreign')]:
+                with self.assertRaises(ValueError):
+                    self.app.post('/capture',self.claim | alteration)
+            self.options['cameras'][0]='camera.foo/../bar'
+            with self.assertRaises(ValueError):
+                self.app.post('/capture',self.claim)
+            collect.assert_not_called()
+
+    def test_control_review_once(self):
+        with patch('capture.collect',return_value=dict(thumbnails={'K1':b'jpeg'})), \
+                patch('server.execute',return_value=dict(verified=False)) as run:
+            reply=self.app.post('/capture',dict(control=True))
+            self.assertNotIn('review_key',self.app.info()['result'])
+            body=dict(key=reply['review_key'],camera='K1')
+            self.assertEqual(self.app.post('/review',body)['jpeg'],'anBlZw==')
+            with self.assertRaises(KeyError):
+                self.app.post('/review',body)
+            self.assertEqual(self.app.post('/capture',self.claim)['error'],'cooldown')
+            run.assert_called_once()
+
+    def test_failed_round_no_inference(self):
+        with patch('capture.collect',return_value=dict(error='incomplete')), patch('server.execute') as run:
+            self.assertEqual(self.app.post('/capture',self.claim)['capture']['error'],'incomplete')
+            self.assertEqual(self.app.post('/capture',self.claim)['error'],'cooldown')
+            run.assert_not_called()

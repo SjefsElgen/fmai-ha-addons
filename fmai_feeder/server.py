@@ -1,5 +1,7 @@
-"""Single-request HA Ingress service. No Supervisor credentials, host volumes or outbound requests."""
+"""Single-request HA Ingress service. Historical JPEG reads via Core only."""
 import base64
+import secrets
+import capture
 import hashlib
 import json
 import os
@@ -60,23 +62,57 @@ class App:
     def __init__(self,folder):
         self.folder = folder
         self.report = None
+        self.review = {}
         self.last = -1000
         self.expiry = 0
 
     def cleanup(self):
+        if time.monotonic() >= self.review.get("until", 0):
+            self.review = {}
         if time.monotonic()>=self.expiry:
             for name in ('images','model.part','images.part','profile.part'):
                 (self.folder/name).unlink(missing_ok=True)
             self.report = None
 
     def info(self):
-        return dict(version='0.2.1',machine=platform.machine(),available_kib=available(),
+        return dict(version='0.3.0',machine=platform.machine(),available_kib=available(),
                     cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
                     result=self.report)
 
     def post(self,path,body):
+        if path=='/review':
+            if not self.review or body.get('key') != self.review['key']:
+                raise ValueError()
+            thumb = self.review['images'].pop(body['camera'])
+            return dict(jpeg=base64.b64encode(thumb).decode())
+        if path=='/capture':
+            if time.monotonic()-self.last < 180:
+                return dict(error='cooldown')
+            state = self.info()
+            if set(state['ready']) != {'profile', 'model'} or any(state['offsets'].values()):
+                return dict(error='not_ready')
+            if available() < 950*1024:
+                return dict(error='low_memory')
+            args = capture.admit(self.folder, body, capture.clock())
+            self.last = time.monotonic()
+            self.review = {}
+            self.report = None
+            try:
+                evidence = capture.collect(self.folder, *args)
+                thumbs = evidence.pop('thumbnails', {})
+                elapsed = round(1000*(time.monotonic()-self.last))
+                result = {} if 'error' in evidence else execute(self.folder)
+                self.report = dict(result, **{'capture':evidence, 'verified':False,
+                    'capture_ms':elapsed, 'total_ms':round(1000*(time.monotonic()-self.last))})
+                self.expiry = time.monotonic()+900
+                if thumbs:
+                    self.review = dict(key=secrets.token_hex(16), images=thumbs, until=time.monotonic()+180)
+                    return dict(self.report, review_key=self.review['key'])
+                return self.report
+            finally:
+                (self.folder/'images').unlink(missing_ok=True)
         if path=='/run':
             if time.monotonic()-self.last<180:
                 return dict(error='cooldown')
@@ -96,6 +132,7 @@ class App:
             finally:
                 (self.folder/'images').unlink(missing_ok=True)
         if path=='/clear':
+            self.review = {}
             self.expiry=0
             self.cleanup()
             (self.folder/'model').unlink(missing_ok=True)
