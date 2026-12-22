@@ -10,7 +10,7 @@ Krever minst 950 MiB ledig ved start. Vakten kontrollerer tilgjengelig minne, sy
 
 Bruk Git og Python 3.12. Fra roten av den gjennomgåtte GitHub-revisjonen kjøres
 `python3 scripts/package_app.py fmai_feeder --ref HEAD --out /tmp`.
-Kontroller arkiv og provenance.json. Bygg med `docker build -t fmai-feeder:0.3.2 fmai_feeder`
+Kontroller arkiv og provenance.json. Bygg med `docker build -t fmai-feeder:0.4.0 fmai_feeder`
 på ARM64 eller AMD64. Supervisor bygger for målarkitekturen. Basebildet er låst til en flerplattformdigest og Python-hjul til SHA-256. Test uten modell med `cd fmai_feeder && python3 -B -m unittest`. Ved første installasjon er tilbakeføring å stoppe og fjerne bare denne appen. Den deler ingen volum med journal eller andre apper.
 
 ## Ingress API
@@ -19,10 +19,28 @@ Bare fra Supervisor Ingress, ingen direkte port. GET /status gir versjon, arkite
 
 Versjon 0.2.1 deler bare modellinngang for et par med kalibrert detaljutsnitt ved fire 16:9-bilder. Øvrige kameraer får hver sin fulle modellinngang. Privat JSON-profil per kamera-ID har size [bredde,høyde], cells med [plass,x1,y1,x2,y2] i originalpiksler og eventuelt detail med opptil tre kvadratiske utsnitt [x,y,bredde,høyde] på første kamera i hvert alfabetisk sorterte par. Samme plass betyr én fysisk sitteplass på tvers av kameraer. Uten entydig plass eller ved konflikt uteblir preview. Profil og modell må lastes på nytt etter omstart. GET /status viser cooldown_s. Bind POST /run til siste opplastede ZIP med images_sha256. Tilbakeføring bruker kilden til 0.2.1 under samme slug med ny versjon. Ingen lagrede data må migreres.
 
-## Lokal fangst i 0.3.2
+## Lokal fangst i 0.4.0
 
-Home Assistant Core-tilgang er en bred rettighet. Koden bruker den kun til GET via Supervisor på den faste UniFi Protect-ruten for historiske JPEG. Ingen videresending av API-legitimasjon til modellprosessen, ingen omdirigeringer, ingen abonnement, ingen skriving til Core eller Supervisor. Oppgi samme Protect-entry som entry og hver sin camera-entitet som entity per kamera i den private profilen. Oppsett fra 0.3.0 i Supervisor leses ikke lenger av appen. Ingen adresse eller kameravalg fra hendelser. Utelat entry og entity fra profilen for å deaktivere fangst.
+Home Assistant Core-tilgang er en bred rettighet. Koden bruker den kun til GET via Supervisor på de faste UniFi Protect-rutene for historiske JPEG eller MP4. Ingen videresending av API-legitimasjon til modellprosessen, ingen omdirigeringer, ingen abonnement, ingen skriving til Core eller Supervisor. Oppgi samme Protect-entry som entry og hver sin camera-entitet som entity per kamera i den private profilen. Oppsett fra 0.3.0 i Supervisor leses ikke lenger av appen. Ingen adresse eller kameravalg fra hendelser. Utelat entry og entity fra profilen for å deaktivere fangst.
 
 POST /capture med round (UTC millisekunder), limits (bytegrense per K-ID) og profile_sha256 tar imot én runde fra en betrodd eier etter lyskontroll og tildeling. Ingress autentiserer brukeren. Avsender eier varige tildelinger. Aldri koble direkte til HA-sensorer. Ingen ny hendelseskilde. Bare én runde per 180 sekunder inkludert feil. Felles bestillingstid gir ingen bekreftet eksponering. Ingen publisering av telling.
 
 Ved uttrykkelig manuell kontroll kan POST /capture med {"control":true} bestille ett felles tidspunkt 30 sekunder tilbake, avrundet ned til hele sekunder. Feltet ordered_ms kan velge en manuell kontroll fra 5 sekunder til ett døgn tilbake. Ved automatisk overlevering venter appen én gang til tidspunktet er 30 sekunder gammelt før forespørslene starter. Svaret kan ha review_key. POST /review med key, camera (K-ID) og offset i byte returnerer midlertidig kontrollbilde i deler på opptil 24 000 byte som jpeg i base64 i inntil 180 sekunder. Nøkkelen og kontrollbildene finnes ikke i status. POST /clear sletter også disse. Verken denne funksjonen eller Worker skal kjøres som en periodisk ekstra analyse.
+
+## Tidskontroll fra video i 0.4.0
+
+Velg kort video i Ingress eller sett clip til true ved manuell POST /capture.
+Dette erstatter JPEG-hentingen med én forespørsel om ett sekund video
+per kamera (fra 500 ms før til 500 ms etter ønsket tidspunkt). Grensen
+på 5 000 000 byte per kamera gjelder fortsatt. Ingen ekstra bilder hentes
+ved feil. Ved en betrodd tildeling kan bare en privat profil med clip
+satt til true for alle fire velge video. Standard er JPEG.
+
+PyAV velger nærmeste presentasjonstid til 500 ms før slutten på hvert
+videospor. Ingen antakelse om lik start, fast bildefrekvens eller at
+nærmeste nøkkelbilde er tilstrekkelig. Avstå ved manglende dekning eller
+mer enn 125 ms utvalgsfeil. Tidsmålet er relativt til sporslutt.
+Kameraklokke og faktisk eksponering er fortsatt ubekreftet. Video
+dekodes sekvensielt i separat lavprioritetsprosess uten API-token.
+Midlertidige filer slettes før inferens. Prosessen har 32 s veggtidsgrense,
+30 CPU-sekunder og samme vakt mot swap og lavt ledig minne som modellen.

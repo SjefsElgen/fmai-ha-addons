@@ -153,7 +153,7 @@ class Capture(unittest.TestCase):
     def test_order_and_limits(self):
         import capture
         profile,options,stamp,limits,review=capture.admit(self.folder,self.claim,10005)
-        self.assertEqual(options,self.options)
+        self.assertEqual(options,self.options | {'clip':False})
         self.assertEqual(limits,self.claim['limits'])
         self.assertFalse(review)
         self.assertEqual(stamp,10000)
@@ -169,3 +169,26 @@ class Capture(unittest.TestCase):
         for bad in [100000, 100000000, -100000000, '90000']:
             with self.assertRaises(ValueError):
                 capture.admit(self.folder,dict(control=True,ordered_ms=bad),100999)
+
+    def test_clip_opt_in_and_intervals(self):
+        import capture
+        profile,options,stamp,limits,review=capture.admit(self.folder,dict(control=True,clip=True),101123)
+        def missing(entry,camera,stamp,cap,deadline):
+            return {'error':'source_http','status':404}
+        with patch('capture.get_frame',side_effect=missing) as get:
+            r=capture.collect(self.folder,profile,options,stamp,limits,review)
+            self.assertEqual(r['error'],'incomplete')
+            self.assertEqual(get.call_count,4)
+            self.assertEqual(set(c.args[2] for c in get.call_args_list),
+                             {('1970-01-01T00:01:10.500Z','1970-01-01T00:01:11.500Z')})
+        with self.assertRaises(ValueError):
+            capture.admit(self.folder,self.claim | {'clip':True},10005)
+
+    def test_untrusted_media(self):
+        from clip import choose
+        try:
+            import av
+        except ImportError:
+            self.skipTest('runtime wheels required')
+        with self.assertRaises(av.error.FFmpegError):
+            choose(b'no video',[1920,1080],500)

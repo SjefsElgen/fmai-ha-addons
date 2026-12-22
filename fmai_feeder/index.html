@@ -6,7 +6,7 @@
 <p>Velg en godkjent modell og en bilde-ZIP fra Fugleopptak. Bildene slettes etter kjøring. Du kan kjøre én prøve hvert tredje minutt.</p>
 <label>Modell hvis den mangler<input type=file id=model accept=".onnx"></label>
 <label>Bilder<input type=file id=images accept=".zip"></label>
-<button id=capture>Hent og tell fra fire kameraer</button><small>Én lokal kontroll fra 30 sekunder tilbake med konfigurert profil og modell.</small><button id=run>Kjør på Green</button><button id=clear>Fjern lokale data</button>
+<label><input type=checkbox id=clip> Velg bilde fra kort video (tidskontroll)</label><button id=capture>Hent og tell fra fire kameraer</button><small>Én lokal kontroll fra 30 sekunder tilbake med konfigurert profil og modell.</small><button id=run>Kjør på Green</button><button id=clear>Fjern lokale data</button>
 <p id=msg role=status></p><p>Overlappende sitteplasser samordnes bare med en lokal kamerakalibrering. Eksponeringstidene er ukjente. Ingen resultater sendes til produksjon.</p>
 <details><summary>Målinger og bokser</summary><pre></pre></details>
 <script>
@@ -34,7 +34,7 @@ async function show(action){
   if(action==='clear')r=await api('clear',{});
   if(action==='capture'){
    el('msg').textContent='Henter fire bilder og analyserer på Green …';
-   r=await api('capture',{control:true});
+   r=await api('capture',{control:true,clip:el("clip").checked});
    delete r.review_key;
   }
   if(action==='run'){

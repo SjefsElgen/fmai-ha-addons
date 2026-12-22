@@ -7,6 +7,10 @@ from io import BytesIO
 import json
 import os
 import re
+import sys
+import subprocess
+from tempfile import TemporaryDirectory
+from pathlib import Path
 import time
 from zipfile import ZipFile
 
@@ -31,16 +35,20 @@ def sources(profile, options):
 def get_frame(entry, camera, stamp, cap, deadline):
     # Only this fixed supervisor route receives the app's Core credential.
     start = clock()
-    connection = HTTPConnection('supervisor', timeout=5)
-    path = '/core/api/unifiprotect/snapshot/' + entry + '/' + camera + '/' + stamp
+    video = isinstance(stamp, tuple)
+    mime = 'video/mp4' if video else 'image/jpeg'
+    connection = HTTPConnection('supervisor', timeout=15 if video else 5)
+    route = 'video' if video else 'snapshot'
+    path = '/core/api/unifiprotect/' + route + '/' + entry + '/' + camera + '/' + (
+        '/'.join(stamp) if video else stamp)
     try:
         connection.request('GET', path, headers={
             'Authorization': 'Bearer ' + os.environ['SUPERVISOR_TOKEN'],
-            'Accept': 'image/jpeg', 'Cache-Control': 'no-store'})
+            'Accept': mime, 'Cache-Control': 'no-store'})
         with connection.getresponse() as r:
             if r.status != 200:
                 return dict(error='source_http', status=r.status)
-            if (r.headers.get_content_type() != 'image/jpeg'
+            if (r.headers.get_content_type() != mime
                     or int(r.getheader('Content-Length', '0')) > cap):
                 return dict(error='invalid_response')
             data = bytearray()
@@ -51,7 +59,8 @@ def get_frame(entry, camera, stamp, cap, deadline):
                 data.extend(block)
             if (time.monotonic() >= deadline or not 0 < len(data) <= cap
                     or len(data) != int(r.getheader('Content-Length', len(data)))
-                    or not data.startswith(b'\xff\xd8') or not data.endswith(b'\xff\xd9')):
+                    or (video and data[4:8] != b'ftyp')
+                    or (not video and (not data.startswith(b'\xff\xd8') or not data.endswith(b'\xff\xd9')))):
                 return dict(error='incomplete')
             return dict(data=data, requested_ms=start, received_ms=clock(),
                         bytes=len(data), sha256=sha256(data).hexdigest(), exposure_ms=None)
@@ -61,12 +70,38 @@ def get_frame(entry, camera, stamp, cap, deadline):
         connection.close()
 
 
+def decode_group(root):
+    # Separate decoder from the credential-bearing parent and from inference.
+    from server import available, swapped
+    initial_swap = swapped()
+    started = time.monotonic()
+    with subprocess.Popen([sys.executable,'-I','-B','clip.py',str(root)],
+            env={'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1'},
+            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as p:
+        try:
+            while True:
+                try:
+                    output, _ = p.communicate(timeout=.1)
+                    if p.returncode:
+                        raise ValueError('decode')
+                    return json.loads(output)
+                except subprocess.TimeoutExpired:
+                    if available()<320*1024 or swapped()!=initial_swap or time.monotonic()-started>32:
+                        raise ValueError('capacity')
+        finally:
+            if p.poll() is None:
+                p.kill()
+
+
 def collect(folder, profile, options, stamp_ms, limits, review):
     from PIL import Image
     registry = sources(profile, options)
     stamp = datetime.fromtimestamp(stamp_ms / 1000, timezone.utc).isoformat(
         timespec='milliseconds').replace('+00:00', 'Z')
-    deadline = time.monotonic() + 5
+    if options.get('clip'):
+        stamp = tuple(datetime.fromtimestamp((stamp_ms+d)/1000, timezone.utc).isoformat(
+            timespec='milliseconds').replace('+00:00','Z') for d in (-500,500))
+    deadline = time.monotonic() + (15 if options.get('clip') else 5)
     with ThreadPoolExecutor(max_workers=4) as executor:
         jobs = {k: executor.submit(get_frame, options['entry'], v, stamp, limits[k], deadline)
                 for k, v in registry.items()}
@@ -75,6 +110,30 @@ def collect(folder, profile, options, stamp_ms, limits, review):
     evidence = dict(ordered_ms=stamp_ms, frames=info, verified=False)
     if any(not b for b in data.values()) or len({v['sha256'] for v in info.values()}) != 4:
         return dict(evidence, error='incomplete')
+    if options.get('clip'):
+        evidence['basis'] = 'relative_to_requested_end'
+        try:
+            with TemporaryDirectory(dir=folder) as tmp:
+                root = Path(tmp)
+                (root/'profile').write_text(json.dumps(profile))
+                for i,k in enumerate(registry):
+                    (root/f'{i}.mp4').write_bytes(data.pop(k))
+                start = time.monotonic()
+                stats = decode_group(root)
+                evidence['decode_ms'] = round(1000*(time.monotonic()-start))
+                timings = stats.pop('times')
+                evidence.update(stats)
+                for i,k in enumerate(registry):
+                    data[k] = (root/f'{i}.jpg').read_bytes()
+                    info[k].update(timings[i],image_sha256=sha256(data[k]).hexdigest())
+                offsets = [t['residual_ms'] for t in timings]
+                evidence['selection_spread_ms'] = round(max(offsets)-min(offsets),3)
+                if max(map(abs,offsets))>125 or len({r['image_sha256'] for r in info.values()})!=4:
+                    return dict(evidence, error='selection_unreliable')
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return dict(evidence, error='decode_failed')
+        stamp = datetime.fromtimestamp(stamp_ms/1000, timezone.utc).isoformat(
+            timespec='milliseconds').replace('+00:00','Z')
     thumbs = {}
     for k, raw in data.items():
         with Image.open(BytesIO(raw), formats=['JPEG']) as im:
@@ -108,7 +167,10 @@ def admit(folder, body, now):
     profile = json.loads(raw)
     options = inventory(profile)
     registry = sources(profile, options)
-    if body.get('control') is True and set(body) <= {'control', 'ordered_ms'}:
+    if body.get('control') is True and set(body) <= {'control', 'ordered_ms', 'clip'}:
+        if type(body.get('clip', False)) is not bool:
+            raise ValueError('clip')
+        options['clip'] = body.get('clip', False)
         # Whole UTC seconds match the working historical Protect card.
         at = body.get('ordered_ms', now // 1000 * 1000 - 30000)
         if type(at) is not int or not 5000 <= now - at <= 86400000:
@@ -121,4 +183,5 @@ def admit(folder, body, now):
             or any(type(n) is not int or not 0 < n <= CAP for n in limits.values())
             or body['profile_sha256'] != sha256(raw).hexdigest()):
         raise ValueError('claim')
+    options['clip'] = all(cam.get('clip') is True for cam in profile.values())
     return profile, options, stamp, limits, False
