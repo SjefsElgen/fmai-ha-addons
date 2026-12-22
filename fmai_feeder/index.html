@@ -1,0 +1,54 @@
+<!doctype html><html lang="nb"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FMAI Fugleteller</title>
+<style>body{font:17px/1.5 system-ui;background:#132523;color:#edf7f3;max-width:42rem;margin:auto;padding:1rem}label,button,input{display:block;margin:.7rem 0;max-width:100%}button{padding:.8rem 1rem;border:0;border-radius:.6rem;font:inherit;background:#a9e8ca;color:#132523}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#bbe2cd}</style>
+<small>FMAI · LOKAL KONTROLL</small><h1>Fugleteller</h1>
+<p>Velg en godkjent modell og en bilde-ZIP fra Fugleopptak. Bildene slettes etter kjøring. Du kan kjøre én prøve hvert tredje minutt.</p>
+<label>Modell hvis den mangler<input type=file id=model accept=".onnx"></label>
+<label>Bilder<input type=file id=images accept=".zip"></label>
+<button id=run>Kjør på Green</button><button id=clear>Fjern lokale data</button>
+<p id=msg role=status></p><p>Hvert kamera vurderes separat. Eksponeringstidene er ukjente. Ingen resultater sendes til produksjon.</p>
+<details><summary>Målinger og bokser</summary><pre></pre></details>
+<script>
+const el=id=>document.getElementById(id);
+async function api(path,obj){
+ const r=await fetch('./'+path,obj?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}:{});
+ if(!r.ok)throw Error('Kontroller filtype, størrelse og modellversjon.');
+ return r.json();
+}
+async function upload(name,f){
+ const buf=await f.arrayBuffer(),size=524288;
+ const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buf)),v=>v.toString(16).padStart(2,'0')).join('');
+ for(let offset=0;offset<f.size;offset+=size){
+  el('msg').textContent='Overfører '+Math.floor(100*offset/f.size)+' %';
+  const bytes=new Uint8Array(buf.slice(offset,offset+size));
+  let text='';
+  for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));
+  await api('upload',{name,offset,sha256,data:btoa(text),final:offset+size>=f.size});
+ }
+}
+async function show(action){
+ el('run').disabled=el('clear').disabled=true;
+ try{
+  let r=await api('status');
+  if(action==='clear')r=await api('clear',{});
+  if(action==='run'){
+   for(const name of ['model','images']){
+    const f=el(name).files[0];
+    if(f)await upload(name,f);
+    else if(!r.ready.includes(name))throw Error('Velg først modell og bilde-ZIP.');
+   }
+   el('msg').textContent='Analyserer …';
+   r=await api('run',{});
+  }
+  document.querySelector('pre').textContent=JSON.stringify(r,null,2);
+  const out=r.result||r;
+  el('msg').textContent=out.error?'Prøven stoppet. Se målingene nedenfor.':out.views?
+   out.views.map(v=>v.camera+' · '+(v.pred?v.pred.bird.length+' fugl, '+v.pred.squirrel.length+' ekorn':'usikker')).join(' / '):
+   (r.ready.includes('model')?'Modellen er klar.':'Modell mangler.');
+  if(action)el('images').value=el('model').value='';
+ }catch(e){el('msg').textContent=e.message}finally{el('run').disabled=el('clear').disabled=false}
+}
+for(const a of ['run','clear'])el(a).onclick=()=>show(a);
+show();
+</script></html>

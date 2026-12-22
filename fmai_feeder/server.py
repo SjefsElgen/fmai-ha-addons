@@ -1,0 +1,172 @@
+"""Single-request HA Ingress service. No Supervisor credentials, host volumes or outbound requests."""
+import base64
+import hashlib
+import json
+import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import platform
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+from detect import MODEL_SHA
+
+LIMITS = {'model':37428908,'images':20500000}
+INGRESS = '172.30.32.2'
+
+
+def available():
+    for line in Path('/proc/meminfo').read_text().splitlines():
+        if line.startswith('MemAvailable:'):
+            return int(line.split()[1])
+    return 0
+
+
+def swapped():
+    return sum(int(s.split()[1]) for s in Path('/proc/vmstat').read_text().splitlines()
+               if s.startswith(('pswpin ','pswpout ')))
+
+
+def execute(folder):
+    start,free,swap = time.monotonic(),available(),swapped()
+    if free < 950*1024:
+        return dict(error='low_memory',available_kib=free)
+    with subprocess.Popen([sys.executable,'-I','-B','detect.py',str(folder)],
+            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+            env={k:os.environ[k] for k in ('OPENBLAS_NUM_THREADS','OMP_NUM_THREADS') if k in os.environ}) as p:
+        low = free
+        try:
+            while True:
+                try:
+                    data,_ = p.communicate(timeout=.1)
+                    break
+                except subprocess.TimeoutExpired:
+                    low = min(low,available())
+                    if low<320*1024 or swapped()!=swap or time.monotonic()-start>45:
+                        return dict(error='capacity_guard',lowest_kib=low)
+            if p.returncode:
+                return dict(error='invalid_batch_or_runtime')
+            return dict(json.loads(data),available_kib=free,lowest_kib=low,
+                        wall_ms=round(1000*(time.monotonic()-start)),energy_wh=None)
+        finally:
+            if p.poll() is None:
+                p.kill()
+
+
+class App:
+    def __init__(self,folder):
+        self.folder = folder
+        self.report = None
+        self.last = -1000
+        self.expiry = 0
+
+    def cleanup(self):
+        if time.monotonic()>=self.expiry:
+            for name in ('images','model.part','images.part'):
+                (self.folder/name).unlink(missing_ok=True)
+            self.report = None
+
+    def info(self):
+        return dict(version='0.1.0',machine=platform.machine(),available_kib=available(),
+                    ready=[k for k in LIMITS if (self.folder/k).is_file()],
+                    offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
+                    result=self.report)
+
+    def post(self,path,body):
+        if path=='/run':
+            if time.monotonic()-self.last<180:
+                return dict(error='cooldown')
+            if not all((self.folder/k).is_file() for k in LIMITS):
+                return dict(error='missing_files')
+            self.last=time.monotonic()
+            self.report=None
+            try:
+                self.report=execute(self.folder)
+                self.expiry=time.monotonic()+900
+                return self.report
+            finally:
+                (self.folder/'images').unlink(missing_ok=True)
+        if path=='/clear':
+            self.expiry=0
+            self.cleanup()
+            (self.folder/'model').unlink(missing_ok=True)
+            return self.info()
+        if path!='/upload' or body.get('name') not in LIMITS:
+            raise ValueError()
+        name=body['name']
+        target=self.folder/name
+        staging=self.folder/(name+'.part')
+        offset=body['offset']
+        chunk=base64.b64decode(body['data'],validate=True)
+        if (type(offset)!=int or offset<0 or not chunk or offset+len(chunk)>LIMITS[name] or
+                (offset and (not staging.exists() or staging.stat().st_size!=offset))):
+            raise ValueError()
+        self.expiry=time.monotonic()+900
+        if offset==0:
+            self.report=None
+            target.unlink(missing_ok=True)
+        with staging.open('ab' if offset else 'wb') as stream:
+            stream.write(chunk)
+        if body.get('final') is True:
+            with staging.open('rb') as stream:
+                digest=hashlib.file_digest(stream,'sha256').hexdigest()
+            if digest!=body.get('sha256') or (name=='model' and digest!=MODEL_SHA):
+                staging.unlink()
+                raise ValueError()
+            staging.replace(target)
+        return dict(received=offset+len(chunk),ready=target.exists())
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout=15
+
+    def log_message(self,*args):
+        pass
+
+    def answer(self,data,code=200,mime='application/json'):
+        raw=data if isinstance(data,bytes) else json.dumps(data).encode()
+        self.send_response(code)
+        self.send_header('Content-Type',mime)
+        self.send_header('Content-Length',str(len(raw)))
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.client_address[0]!=INGRESS:
+            return self.answer({},403)
+        self.server.app.cleanup()
+        if self.path=='/':
+            return self.answer(Path('index.html').read_bytes(),200,'text/html; charset=utf-8')
+        if self.path=='/status':
+            return self.answer(self.server.app.info())
+        self.answer({},404)
+
+    def do_POST(self):
+        if self.client_address[0]!=INGRESS or self.headers.get_content_type()!='application/json':
+            return self.answer({},403)
+        try:
+            length=int(self.headers['Content-Length'])
+            if not 0<length<=3000000:
+                raise ValueError()
+            body=json.loads(self.rfile.read(length))
+            if not isinstance(body,dict):
+                raise ValueError()
+            self.server.app.cleanup()
+            result=self.server.app.post(self.path,body)
+        except (TypeError,KeyError,ValueError,OSError):
+            return self.answer(dict(error='invalid_request'),400)
+        self.answer(result)
+
+
+if __name__=='__main__':
+    os.umask(0o077)
+    with TemporaryDirectory() as d, HTTPServer(('0.0.0.0',8099),Handler) as server:
+        server.app=App(Path(d))
+        server.timeout=30
+        while True:
+            server.handle_request()
+            server.app.cleanup()
