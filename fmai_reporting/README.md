@@ -49,3 +49,9 @@ FMAI_TRAFFIC viser en delprøve etter tilkobling og topp 12 ved time- og døgnsk
 Bare aggregater i eksisterende current (id 2), ved første status per time. Ingen ny MQTT-publisering. Ved frakobling eller omstart er berørt tidsrom ufullstendig og siste deltime kan mangle. Sammenligningsverdier lever bare i minnet. To hele påfølgende timer med minst 120 publikasjoner og 60 % like gir én lokal high. To timer med minst 30 og under 90 publikasjoner eller under 40 % like (minimum 30) gir én recovered etter high. Dette er en diagnostisk terskel, ingen ZCL-profil. Bare eksisterende modellregler kan utløse fysisk kontroll. Tilbakeføring til 0.1.4 beholder ordinær tilstand i første rad og historikk. Ingen endring i journal, schema eller valg.
 
 Kjør python3 -B -m unittest i appmappen. Pakk fra publisert revisjon etter repoets README.
+
+### 0.1.6 – kanalfordeling i lokal logg (#6)
+
+Ved døgnskifte UTC viser FMAI_TRAFFIC channels én rad per enhet med trafikk, også utenfor topp 12. Bruk start (ms UTC), label og model. Flere anonyme enheter kan ha samme modell og label other. Behold da separate rader. day gjelder hele vinduet og last_hour siste UTC-time i det samme døgnet. Kontroller complete og hour_complete separat før sammenligning. null betyr at det mangler en tilhørende rad. Ikke fyll ut med null målinger.
+
+Begge listene viser i rekkefølge MQTT, med journalmarkør, nye publikasjoner, likt innhold, gjentatt siste identitet, retained, DUP og kanalfordeling. Hver oppført kanal viser antall forekomster og endringer siden forrige sammenlignbare melding, også over timegrensen. Bare felter fra CHANNELS med lokal teller vises. Dette er brokerens fulltilstand og sier ikke hvilken Zigbee-attributt som utløste meldingen. Ingen nye abonnementer, skriverettigheter eller persistens. Ved tilbakeføring til 0.1.5 er eksisterende tellerformat uendret.

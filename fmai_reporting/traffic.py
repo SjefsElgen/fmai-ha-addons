@@ -7,6 +7,21 @@ HOUR = 3600000
 SKIP = {"__fmai_journal", "last_seen", "linkquality"}
 
 
+# Report only physical channels, never arbitrary MQTT keys, values or addresses.
+CHANNELS = frozenset("""
+temperature humidity pressure battery power current voltage energy power_factor
+illuminance illuminance_raw illuminance_lux occupancy presence motion contact
+water_leak rain rainfall rain_intensity soil_moisture co2 pm25 smoke alarm
+""".split())
+
+
+def channel_counts(row):
+    if row is None:
+        return None
+    counts = [row[k] for k in ("mqtt", "marked", "fresh", "same", "repeated_id", "retained", "dup")]
+    return counts + [{k:v for k,v in row["fields"].items() if k in CHANNELS}]
+
+
 def digest(value):
     data = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(data.encode()).digest()
@@ -56,6 +71,16 @@ class Traffic:
                 self.log(window, self.summary(old))
                 if window == "hour":
                     self.evaluate(old)
+                else:
+                    # Hour rotates first. Never pair an earlier hour after a gap.
+                    hour = self.data.get("last_hour")
+                    matched = hour and hour["start"] == start-HOUR and old["start"] == start-width
+                    for addr, row in old["devices"].items():
+                        end = hour["devices"].get(addr) if matched else None
+                        self.log("channels", dict(start=old["start"], complete=old["complete"],
+                                                  label=row["label"], model=row["model"],
+                                                  day=channel_counts(row), last_hour=channel_counts(end),
+                                                  hour_complete=bool(matched and hour["complete"])))
             self.data[window] = dict(start=start, devices={}, logging=0, echoes=0)
 
     def evaluate(self, hour):
