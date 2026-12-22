@@ -25,6 +25,13 @@ class Tile:
                 (u+min(w,r-l)*a/w)/iw,(v+min(h,s-t)*b/h)/ih]
 
 
+def paired_views(cameras,sizes,profile):
+    # Preserve the full model input unless the pair has a calibrated detail view.
+    if len(cameras)!=4 or any(w*9!=h*16 for w,h in sizes):
+        return set()
+    return {i for i in (0,2) if profile.get(cameras[i],{}).get('detail')}
+
+
 def pack(cameras,frames,profile):
     import numpy as np
     from PIL import Image
@@ -35,16 +42,14 @@ def pack(cameras,frames,profile):
             if min(w,h)<720 or max(w,h)<1280 or w*h>12000000:
                 raise ValueError('dimensions')
             sizes.append([w,h])
-    paired = len(frames)==4 and all(w*9==h*16 for w,h in sizes)
-    tiles = [[] for _ in range(2 if paired else len(frames))]
+    pairs = paired_views(cameras,sizes,profile)
+    tiles = [[] for _ in range(len(frames)-len(pairs))]
     batch = np.full((len(tiles),3,640,640),114/255,dtype=np.float32)
     for i,(data,(w,h)) in enumerate(zip(frames,sizes,strict=True)):
-        index = i//2 if paired else i
+        index = i-sum(first<i for first in pairs)
+        paired = i-i%2 in pairs
         if paired:
-            if profile.get(cameras[i-i%2],{}).get("detail"):
-                rect = (0,i%2*320,544,306)
-            else:
-                rect = (0,280,640,360) if i%2 else (0,0,480,270)
+            rect = (0,i%2*320,544,306)
         else:
             scale = 640/max(w,h)
             nw,nh = round(w*scale),round(h*scale)

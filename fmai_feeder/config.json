@@ -1,6 +1,6 @@
 {
   "name": "FMAI Fugleteller",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "slug": "fmai_feeder",
   "description": "Lokal fugle- og ekorndeteksjon på inntil fire HD-bilder. Isolert kontroll uten skriving til produksjon.",
   "arch": ["aarch64", "amd64"],

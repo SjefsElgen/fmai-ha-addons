@@ -87,3 +87,13 @@ class Safety(unittest.TestCase):
         t=Tile(2,(552,32,88,88),(0,0,200,200),True)
         self.assertEqual(t.restore((574,54,618,98),(1000,500)),[.05,.1,.15,.3])
         self.assertIsNone(t.restore((552,54,618,98),(1000,500)))
+
+    def test_only_calibrated_pair_shares_input(self):
+        from packing import paired_views
+        cams=['K1','K2','K3','K4']
+        sizes=[[1920,1080]]*4
+        profile={'K3':dict(detail=[[0,0,120,120]])}
+        self.assertEqual(paired_views(cams,sizes,profile),{2})
+        self.assertFalse(paired_views(cams,sizes,{}))
+        self.assertFalse(paired_views(cams[:3],sizes[:3],profile))
+        self.assertFalse(paired_views(cams,[[1600,1200]]*4,profile))
