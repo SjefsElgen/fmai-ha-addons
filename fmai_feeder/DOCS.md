@@ -10,18 +10,18 @@ Krever minst 950 MiB ledig ved start. Vakten kontrollerer tilgjengelig minne, sy
 
 Bruk Git og Python 3.12. Fra roten av den gjennomgåtte GitHub-revisjonen kjøres
 `python3 scripts/package_app.py fmai_feeder --ref HEAD --out /tmp`.
-Kontroller arkiv og provenance.json. Bygg med `docker build -t fmai-feeder:0.3.0 fmai_feeder`
+Kontroller arkiv og provenance.json. Bygg med `docker build -t fmai-feeder:0.3.1 fmai_feeder`
 på ARM64 eller AMD64. Supervisor bygger for målarkitekturen. Basebildet er låst til en flerplattformdigest og Python-hjul til SHA-256. Test uten modell med `cd fmai_feeder && python3 -B -m unittest`. Ved første installasjon er tilbakeføring å stoppe og fjerne bare denne appen. Den deler ingen volum med journal eller andre apper.
 
 ## Ingress API
 
 Bare fra Supervisor Ingress, ingen direkte port. GET /status gir versjon, arkitektur, ledig minne, ready, offsets og siste result. POST /upload krever application/json med name (model, profile eller images), offset i byte, data (base64), final (boolsk) og sha256 for hele filen ved siste del. Maks 3 000 000 byte JSON. Offset null begynner på nytt. POST /run med {} kjører én isolert analyse. POST /clear med {} fjerner filene og rapporten. Ingen nedlasting av modell eller bilder. ZIP skal inneholde 1–4 ulike HD-JPEG med samme tidsstempel i filnavn. Bestilt tid er ikke eksponering. En forhåndsvisning er alltid uverifisert.
 
-Versjon 0.2.1 deler bare modellinngang for et par med kalibrert detaljutsnitt ved fire 16:9-bilder. Øvrige kameraer får hver sin fulle modellinngang. Privat JSON-profil per kamera-ID har size [bredde,høyde], cells med [plass,x1,y1,x2,y2] i originalpiksler og eventuelt detail med opptil tre kvadratiske utsnitt [x,y,bredde,høyde] på første kamera i hvert alfabetisk sorterte par. Samme plass betyr én fysisk sitteplass på tvers av kameraer. Uten entydig plass eller ved konflikt uteblir preview. Profil og modell må lastes på nytt etter omstart. GET /status viser cooldown_s. Bind POST /run til siste opplastede ZIP med images_sha256. Tilbakeføring bruker kilden til 0.2.1 under samme slug med ny versjon. Ingen lagrede data må migreres.
+Versjon 0.2.1 deler bare modellinngang for et par med kalibrert detaljutsnitt ved fire 16:9-bilder. Øvrige kameraer får hver sin fulle modellinngang. Privat JSON-profil per kamera-ID har size [bredde,høyde], cells med [plass,x1,y1,x2,y2] i originalpiksler og eventuelt detail med opptil tre kvadratiske utsnitt [x,y,bredde,høyde] på første kamera i hvert alfabetisk sorterte par. Samme plass betyr én fysisk sitteplass på tvers av kameraer. Uten entydig plass eller ved konflikt uteblir preview. Profil og modell må lastes på nytt etter omstart. GET /status viser cooldown_s. Bind POST /run til siste opplastede ZIP med images_sha256. Tilbakeføring bruker kilden til 0.3.0 under samme slug med ny versjon. Ingen lagrede data må migreres.
 
-## Lokal fangst i 0.3.0
+## Lokal fangst i 0.3.1
 
-Home Assistant Core-tilgang er en bred rettighet. Koden bruker den kun til GET via Supervisor på den faste UniFi Protect-ruten for historiske JPEG. Ingen videresending av API-legitimasjon til modellprosessen, ingen omdirigeringer, ingen abonnement, ingen skriving til Core eller Supervisor. Oppgi Protect-integrasjonens entry og fire ulike camera-entiteter i cameras i appinnstillingene, i alfabetisk rekkefølge etter profilenes K-ID. Ingen adresse eller kameravalg fra hendelser. La innstillingene være tomme for å deaktivere fangst.
+Home Assistant Core-tilgang er en bred rettighet. Koden bruker den kun til GET via Supervisor på den faste UniFi Protect-ruten for historiske JPEG. Ingen videresending av API-legitimasjon til modellprosessen, ingen omdirigeringer, ingen abonnement, ingen skriving til Core eller Supervisor. Oppgi samme Protect-entry som entry og hver sin camera-entitet som entity per kamera i den private profilen. Oppsett fra 0.3.0 i Supervisor leses ikke lenger av appen. Ingen adresse eller kameravalg fra hendelser. Utelat entry og entity fra profilen for å deaktivere fangst.
 
 POST /capture med round (UTC millisekunder), limits (bytegrense per K-ID) og profile_sha256 tar imot én runde fra en betrodd eier etter lyskontroll og tildeling. Ingress autentiserer brukeren. Avsender eier varige tildelinger. Aldri koble direkte til HA-sensorer. Ingen ny hendelseskilde. Bare én runde per 180 sekunder inkludert feil. Felles bestillingstid gir ingen bekreftet eksponering. Ingen publisering av telling.
 

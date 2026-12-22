@@ -107,14 +107,12 @@ class Capture(unittest.TestCase):
         self.folder=Path(d.name)
         self.app=App(self.folder)
         (self.folder/'model').touch()
-        self.profile={f'K{i}':dict(size=[1920,1080],cells=[]) for i in range(4)}
+        self.profile={f'K{i}':dict(size=[1920,1080],cells=[],entry='demo',entity=f'camera.k{i}') for i in range(1,5)}
         raw=json.dumps(self.profile).encode()
         (self.folder/'profile').write_bytes(raw)
         self.options=dict(entry='demo',cameras=['camera.'+k.lower() for k in self.profile])
         self.claim=dict(round=10000,limits=dict.fromkeys(self.profile,100),profile_sha256=hashlib.sha256(raw).hexdigest())
-        original=Path.read_bytes
-        for context in (patch.object(Path,'read_bytes',lambda p:json.dumps(self.options).encode()
-                         if str(p)=='/data/options.json' else original(p)),
+        for context in (
                         patch('server.available',return_value=1200000),
                         patch('capture.clock',return_value=10005)):
             context.start()
@@ -126,7 +124,9 @@ class Capture(unittest.TestCase):
                                dict(profile_sha256='wrong'),dict(entry='foreign')]:
                 with self.assertRaises(ValueError):
                     self.app.post('/capture',self.claim | alteration)
-            self.options['cameras'][0]='camera.foo/../bar'
+            import json
+            self.profile['K1']['entity']='camera.foo/../bar'
+            (self.folder/'profile').write_text(json.dumps(self.profile))
             with self.assertRaises(ValueError):
                 self.app.post('/capture',self.claim)
             collect.assert_not_called()
@@ -148,3 +148,14 @@ class Capture(unittest.TestCase):
             self.assertEqual(self.app.post('/capture',self.claim)['capture']['error'],'incomplete')
             self.assertEqual(self.app.post('/capture',self.claim)['error'],'cooldown')
             run.assert_not_called()
+
+    def test_order_and_limits(self):
+        import capture
+        profile,options,stamp,limits,review=capture.admit(self.folder,self.claim,10005)
+        self.assertEqual(options,self.options)
+        self.assertEqual(limits,self.claim['limits'])
+        self.assertFalse(review)
+        self.assertEqual(stamp,10000)
+        profile['K2']['entity']=profile['K1']['entity']
+        with self.assertRaises(ValueError):
+            capture.inventory(profile)

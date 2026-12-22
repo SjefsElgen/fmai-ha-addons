@@ -75,7 +75,7 @@ class App:
             self.report = None
 
     def info(self):
-        return dict(version='0.3.0',machine=platform.machine(),available_kib=available(),
+        return dict(version='0.3.1',machine=platform.machine(),available_kib=available(),
                     cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
@@ -162,7 +162,10 @@ class App:
                 staging.unlink()
                 raise ValueError()
             if name=="profile":
-                validate_profile(json.loads(staging.read_bytes()))
+                profile = json.loads(staging.read_bytes())
+                validate_profile(profile)
+                if any('entry' in v or 'entity' in v for v in profile.values()):
+                    capture.inventory(profile)
             staging.replace(target)
         return dict(received=offset+len(chunk),ready=target.exists())
 

@@ -6,7 +6,6 @@ from http.client import HTTPConnection, HTTPException
 from io import BytesIO
 import json
 import os
-from pathlib import Path
 import re
 import time
 from zipfile import ZipFile
@@ -95,10 +94,19 @@ def collect(folder, profile, options, stamp_ms, limits, review):
     return dict(evidence, thumbnails=thumbs)
 
 
+def inventory(profile):
+    entries = {cam.get('entry') for cam in profile.values()}
+    if len(entries) != 1:
+        raise ValueError('entry')
+    options = dict(entry=entries.pop(), cameras=[profile[k].get('entity') for k in sorted(profile)])
+    sources(profile, options)
+    return options
+
+
 def admit(folder, body, now):
     raw = (folder / 'profile').read_bytes()
     profile = json.loads(raw)
-    options = json.loads(Path('/data/options.json').read_bytes())
+    options = inventory(profile)
     registry = sources(profile, options)
     if body == {'control': True} and body['control'] is True:
         return profile, options, now - 3500, dict.fromkeys(registry, CAP), True
