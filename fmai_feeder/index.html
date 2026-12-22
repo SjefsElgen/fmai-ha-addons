@@ -7,7 +7,7 @@
 <label>Modell hvis den mangler<input type=file id=model accept=".onnx"></label>
 <label>Bilder<input type=file id=images accept=".zip"></label>
 <button id=run>Kjør på Green</button><button id=clear>Fjern lokale data</button>
-<p id=msg role=status></p><p>Hvert kamera vurderes separat. Eksponeringstidene er ukjente. Ingen resultater sendes til produksjon.</p>
+<p id=msg role=status></p><p>Overlappende sitteplasser samordnes bare med en lokal kamerakalibrering. Eksponeringstidene er ukjente. Ingen resultater sendes til produksjon.</p>
 <details><summary>Målinger og bokser</summary><pre></pre></details>
 <script>
 const el=id=>document.getElementById(id);
@@ -46,6 +46,7 @@ async function show(action){
   el('msg').textContent=out.error?'Prøven stoppet. Se målingene nedenfor.':out.views?
    out.views.map(v=>v.camera+' · '+(v.pred?v.pred.bird.length+' fugl, '+v.pred.squirrel.length+' ekorn':'usikker')).join(' / '):
    (r.ready.includes('model')?'Modellen er klar.':'Modell mangler.');
+  if(out.preview)el('msg').textContent+=' · Anslag fra sitteplassene: '+out.preview.estimate.bird+' fugl, '+out.preview.estimate.squirrel+' ekorn. Ubekreftet tidspunkt.';
   if(action)el('images').value=el('model').value='';
  }catch(e){el('msg').textContent=e.message}finally{el('run').disabled=el('clear').disabled=false}
 }

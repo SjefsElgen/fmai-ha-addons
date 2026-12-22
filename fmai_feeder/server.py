@@ -12,8 +12,9 @@ from tempfile import TemporaryDirectory
 import time
 
 from detect import MODEL_SHA
+from packing import validate_profile
 
-LIMITS = {'model':37428908,'images':20500000}
+LIMITS = {'model':37428908,'images':20500000,'profile':32768}
 INGRESS = '172.30.32.2'
 
 
@@ -64,12 +65,13 @@ class App:
 
     def cleanup(self):
         if time.monotonic()>=self.expiry:
-            for name in ('images','model.part','images.part'):
+            for name in ('images','model.part','images.part','profile.part'):
                 (self.folder/name).unlink(missing_ok=True)
             self.report = None
 
     def info(self):
-        return dict(version='0.1.0',machine=platform.machine(),available_kib=available(),
+        return dict(version='0.2.0',machine=platform.machine(),available_kib=available(),
+                    cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
                     result=self.report)
@@ -78,8 +80,13 @@ class App:
         if path=='/run':
             if time.monotonic()-self.last<180:
                 return dict(error='cooldown')
-            if not all((self.folder/k).is_file() for k in LIMITS):
+            if not all((self.folder/k).is_file() for k in ('images','model')):
                 return dict(error='missing_files')
+            expected=body.get('images_sha256')
+            if expected is not None:
+                with (self.folder/'images').open('rb') as f:
+                    if hashlib.file_digest(f,'sha256').hexdigest()!=expected:
+                        return dict(error='changed_group')
             self.last=time.monotonic()
             self.report=None
             try:
@@ -92,6 +99,7 @@ class App:
             self.expiry=0
             self.cleanup()
             (self.folder/'model').unlink(missing_ok=True)
+            (self.folder/'profile').unlink(missing_ok=True)
             return self.info()
         if path!='/upload' or body.get('name') not in LIMITS:
             raise ValueError()
@@ -106,7 +114,8 @@ class App:
         self.expiry=time.monotonic()+900
         if offset==0:
             self.report=None
-            target.unlink(missing_ok=True)
+            if name!='profile':
+                target.unlink(missing_ok=True)
         with staging.open('ab' if offset else 'wb') as stream:
             stream.write(chunk)
         if body.get('final') is True:
@@ -115,6 +124,8 @@ class App:
             if digest!=body.get('sha256') or (name=='model' and digest!=MODEL_SHA):
                 staging.unlink()
                 raise ValueError()
+            if name=="profile":
+                validate_profile(json.loads(staging.read_bytes()))
             staging.replace(target)
         return dict(received=offset+len(chunk),ready=target.exists())
 

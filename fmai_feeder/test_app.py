@@ -59,3 +59,31 @@ class Safety(unittest.TestCase):
                 z.writestr(name,data)
             with self.assertRaises(ValueError):
                 read_group(buf)
+
+    def test_changed_group(self):
+        self.upload()
+        (self.folder/'model').touch()
+        self.assertEqual(self.app.post('/run',{'images_sha256':'bad'})['error'],'changed_group')
+        self.assertTrue((self.folder/'images').exists())
+
+    def test_preview(self):
+        from packing import preview,validate_profile
+        profile={f'K{i}':dict(size=[1280,720],cells=[['a',0,0,640,720],['b',640,0,1280,720]]) for i in range(1,5)}
+        validate_profile(profile)
+        box=[.1,.1,.2,.2]
+        views=[dict(camera=k,dimensions=v['size'],pred=dict(bird=[box],squirrel=[])) for k,v in profile.items()]
+        views[0]['pred']['bird'].append([.6,.2,.7,.3])
+        self.assertEqual(preview(views,profile)['estimate'],dict(bird=2,squirrel=0))
+        views[1]['pred']=dict(bird=[],squirrel=[box])
+        self.assertIsNone(preview(views,profile))
+        views[1]['pred']=dict(bird=[box,box],squirrel=[])
+        self.assertIsNone(preview(views,profile))
+        profile['K1']['detail']=[[1200,0,100,100]]
+        with self.assertRaises(ValueError):
+            validate_profile(profile)
+
+    def test_detail_projection(self):
+        from packing import Tile
+        t=Tile(2,(552,32,88,88),(0,0,200,200),True)
+        self.assertEqual(t.restore((574,54,618,98),(1000,500)),[.05,.1,.15,.3])
+        self.assertIsNone(t.restore((552,54,618,98),(1000,500)))

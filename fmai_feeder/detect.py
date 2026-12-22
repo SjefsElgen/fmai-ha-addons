@@ -77,46 +77,38 @@ def run(folder):
     begin = time.monotonic()
     import numpy as np
     import onnxruntime as ort
-    from PIL import Image
+    from packing import pack, unpack, preview
     model = folder/'model'
     with model.open('rb') as f:
         if hashlib.file_digest(f,'sha256').hexdigest()!=MODEL_SHA:
             raise ValueError('model')
     cameras,frames = read_group(folder/'images')
     opts = ort.SessionOptions()
-    opts.intra_op_num_threads = opts.inter_op_num_threads = 1
+    opts.intra_op_num_threads = 2 if len(frames)==4 else 1
+    opts.inter_op_num_threads = 1
     opts.enable_cpu_mem_arena = opts.enable_mem_pattern = False
     for group in ['intra','inter']:
         opts.add_session_config_entry(f'session.{group}_op.allow_spinning','0')
     engine = ort.InferenceSession(str(model),opts,providers=['CPUExecutionProvider'])
     ready = time.monotonic()
-    batch = np.full((len(frames),3,640,640),114/255,dtype=np.float32)
-    regions, sizes = [], []
-    for i,data in enumerate(frames):
-        with Image.open(io.BytesIO(data),formats=['JPEG']) as im:
-            w,h = im.size
-            if min(w,h)<720 or max(w,h)<1280 or w*h>12000000:
-                raise ValueError('dimensions')
-            sizes.append([w,h])
-            scale = 640/max(w,h)
-            nw,nh = round(w*scale),round(h*scale)
-            l,t = (640-nw)//2,(640-nh)//2
-            regions.append((l,t,nw,nh))
-            small = im.convert('RGB').resize((nw,nh),Image.Resampling.BILINEAR)
-            batch[i,:,t:t+nh,l:l+nw] = np.asarray(small,dtype=np.float32).transpose(2,0,1)/255
+    path = folder/'profile'
+    profile = json.loads(path.read_bytes()) if path.exists() else {}
+    batch,tiles,sizes = pack(cameras,frames,profile)
     boxes,scores = engine.run(['boxes','scores'],{'images':batch})
-    if (scores.shape!=boxes.shape or scores.shape!=(len(frames),64,4)
+    if (scores.shape!=boxes.shape or scores.shape!=(len(tiles),64,4)
             or not np.isfinite(scores).all() or not np.isfinite(boxes).all()
             or not np.allclose(scores.sum(-1),1,rtol=0,atol=.001)
             or np.any((scores<0)|(scores>1)) or np.any((boxes<0)|(boxes>1))
             or np.any(boxes[:,:,:2]>boxes[:,:,2:])):
         raise ValueError('model output')
-    views = [dict(camera=name,dimensions=sizes[i],pred=classify(boxes[i],scores[i],regions[i]))
-             for i,name in enumerate(cameras)]
+    preds = unpack(tiles,sizes,boxes,scores,classify,overlap)
+    views = [dict(camera=name,dimensions=sizes[i],pred=preds[i]) for i,name in enumerate(cameras)]
     return dict(views=views,verified=False,exposure_ms=None,model=MODEL_SHA,
+                tensors=len(tiles),preview=preview(views,profile),
                 load_ms=round(1000*(ready-begin)),batch_ms=round(1000*(time.monotonic()-ready)),
                 cpu_ms=round(1000*time.process_time()),peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 
 
 if __name__ == '__main__':
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
     print(json.dumps(run(Path(sys.argv[1])),allow_nan=False))
