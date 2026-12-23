@@ -253,3 +253,10 @@ Ved tilbakeføring til 0.5.2 utelates focus fra den private profilen
 for å unngå den kjente feilen ved svar med gjenfunne bokser.
 
 0.5.4 reports observed animals even if another HD view abstains on class or box. Requires four distinct views and unambiguous perch support. Missing classes remain unknown for partial estimates. No change to capture or storage. Roll back with the recorded 0.5.3 package and reload the private profile and models. No migration.
+
+0.5.5 can select a calibrated frontal view for one observed bird.
+The optional front key names one unique cell in the private camera
+profile. Ambiguous detections can guide the species crop only with
+a positive bird observation on that same perch and no competing class
+or distinct second proposal. Species remains provisional. No extra
+inference, source or migration. Roll back using 0.5.4 and its profile.

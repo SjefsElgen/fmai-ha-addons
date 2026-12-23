@@ -138,14 +138,16 @@ def run(folder):
     recovered=None if first else refine(profile,cameras,frames,sizes,rough,preds,reasons,lambda x:infer(engine,x),overlap)
     del engine
     views = [dict(camera=name,dimensions=sizes[i],pred=preds[i]) for i,name in enumerate(cameras)]
-    from species import suggest
+    estimate=preview(views,profile,{cameras[i]:v for i,v in reasons.items()})
+    from species import suggest,frontal
     try:
-        species=suggest(folder/'species',frames,views,opts)
+        front=frontal(views,profile,estimate,rough,reasons,overlap)
+        species=suggest(folder/'species',frames,views,opts,front)
     except Exception:
         # The optional classifier must not invalidate a successful detection.
         species=dict(error='unavailable',verified=False)
     return dict(views=views,first=first,species=species,abstentions={cameras[i]:v for i,v in reasons.items()},verified=False,exposure_ms=None,model=MODEL_SHA,
-                tensors=len(tiles)+int(recovered is not None),focus=recovered,preview=preview(views,profile,{cameras[i]:v for i,v in reasons.items()}),
+                tensors=len(tiles)+int(recovered is not None),focus=recovered,preview=estimate,
                 load_ms=round(1000*(ready-begin)),batch_ms=round(1000*(time.monotonic()-ready)),
                 cpu_ms=round(1000*time.process_time()),peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 

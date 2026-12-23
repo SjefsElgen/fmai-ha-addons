@@ -539,6 +539,30 @@ class Species(unittest.TestCase):
         with self.assertRaises(ValueError):
             rank(logits)
 
+    def test_front_for_species_never_counts(self):
+        from species import frontal
+        from detect import overlap
+        from packing import preview
+        profile={f'K{i}':dict(size=[1280,720],cells=[['seat',0,0,640,720],['far',640,0,1280,720]]) for i in range(1,5)}
+        profile['K1']['front']='seat'
+        box=[.1,.1,.3,.3]
+        views=[dict(camera=k,dimensions=v['size'],pred=dict(bird=[],squirrel=[])) for k,v in profile.items()]
+        views[0]['pred']=None
+        views[2]['pred']['bird']=[box]
+        estimate=preview(views,profile,{'K1':'class_or_box'})
+        good=(box,[.45,.55,0,0])
+        def choose(props):
+            return frontal(views,profile,estimate,{0:props},{0:'class_or_box'},overlap)
+        self.assertEqual(choose([good]),(0,box,'seat'))
+        for other in [(box,[0,.45,.55,0]),([.61,.1,.85,.3],good[1]),(box,[.63,.32,.05,0])]:
+            self.assertIsNone(choose([other]))
+            self.assertIsNone(choose([good,other]))
+        self.assertIsNone(choose([]))
+        self.assertIsNone(views[0]['pred'])
+        self.assertEqual(estimate['support']['seat']['cameras'],['K3'])
+        profile['K1']['front']='far'
+        self.assertIsNone(choose([good]))
+
     def test_one_interior_bird_only(self):
         from species import candidate
         v=dict(dimensions=[1920,1080],pred=dict(bird=[],squirrel=[[.1,.1,.7,.8]]))

@@ -208,6 +208,8 @@ def validate_profile(profile):
             _,x,y,r,b = cell
             if not (0<=x<r<=w and 0<=y<b<=h):
                 raise ValueError('cell bounds')
+        if 'front' in cam and sum(cell[0]==cam['front'] for cell in cells)!=1:
+            raise ValueError('front')
         for crop in detail:
             if type(crop)!=list or len(crop)!=4 or any(type(n)!=int for n in crop):
                 raise ValueError('crop')

@@ -34,11 +34,11 @@ def rank(logits):
     return code,round(float(scores[top]),5)
 
 
-def suggest(path,frames,views,options):
+def suggest(path,frames,views,options,front=None):
     import numpy as np
     import onnxruntime as ort
     from PIL import Image
-    target=candidate(views)
+    target=front[:2] if front else candidate(views)
     if not target or not path.is_file():
         return None
     start=time.process_time()
@@ -56,5 +56,39 @@ def suggest(path,frames,views,options):
     data=((a-(.5248,.5372,.5086))/(.2135,.2103,.2622)).astype('f').transpose(2,0,1)
     session=ort.InferenceSession(str(path),options,providers=['CPUExecutionProvider'])
     code,score=rank(session.run(['logits'],{'crop':data[None]})[0][0])
-    return dict(model=SPECIES_SHA,camera=views[i]['camera'],box=box,code=code,
+    return dict(**(dict(perch=front[2]) if front else {}),model=SPECIES_SHA,camera=views[i]['camera'],box=box,code=code,
                 score=score,verified=False,cpu_ms=round(1000*(time.process_time()-start)))
+
+
+def frontal(views,profile,estimate,rough,reasons,overlap):
+    """An uncertain box may guide a crop, never increase the count."""
+    if not estimate or estimate['estimate']['bird']!=1:
+        return None
+    key,entry=next((k,v) for k,v in estimate['support'].items() if v['label']=='bird')
+    for i,v in enumerate(views):
+        camera=v['camera']
+        cam=profile[camera]
+        if cam.get('front')!=key:
+            continue
+        w,h=v['dimensions']
+        if v['pred'] is not None:
+            if camera not in entry['cameras']:
+                continue
+            boxes=v['pred']['bird']
+        elif reasons.get(i)=='class_or_box':
+            proposals=rough.get(i,[])
+            if not proposals or any(p[1]<.35 or p[2]+p[3]>.10 for _,p in proposals):
+                continue
+            box=max(proposals,key=lambda proposal:proposal[1][1])[0]
+            if any(overlap(box,other)<.5 for other,_ in proposals):
+                continue
+            boxes=[list(map(float,box))]
+        else:
+            continue
+        if len(boxes)!=1:
+            continue
+        x,y,r,b=boxes[0]
+        cells=[k for k,l,t,u,z in cam['cells'] if l<=x*w<r*w<=u and t<=y*h<b*h<=z]
+        if (cells==[key] and min(x,y,1-r,1-b)>.01 and min((r-x)*w,(b-y)*h)>=64):
+            return i,boxes[0],key
+    return None
