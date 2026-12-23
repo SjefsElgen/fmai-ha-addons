@@ -101,9 +101,10 @@ def run(folder):
             or np.any((scores<0)|(scores>1)) or np.any((boxes<0)|(boxes>1))
             or np.any(boxes[:,:,:2]>boxes[:,:,2:])):
         raise ValueError('model output')
-    preds = unpack(tiles,sizes,boxes,scores,classify,overlap)
+    reasons = {}
+    preds = unpack(tiles,sizes,boxes,scores,classify,overlap,reasons)
     views = [dict(camera=name,dimensions=sizes[i],pred=preds[i]) for i,name in enumerate(cameras)]
-    return dict(views=views,verified=False,exposure_ms=None,model=MODEL_SHA,
+    return dict(views=views,abstentions={cameras[i]:v for i,v in reasons.items()},verified=False,exposure_ms=None,model=MODEL_SHA,
                 tensors=len(tiles),preview=preview(views,profile),
                 load_ms=round(1000*(ready-begin)),batch_ms=round(1000*(time.monotonic()-ready)),
                 cpu_ms=round(1000*time.process_time()),peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)

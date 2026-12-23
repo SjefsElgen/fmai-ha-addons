@@ -152,3 +152,16 @@ til tidskorreksjon. Ved mulig endring beholdes kontekst til +350 ms.
 Modellprosessen bruker én CPU-tråd. Samme krav til HD, modell,
 tidsgrenser og minne gjelder. Tilbakeføring til 0.4.7 bruker samme
 profilformat og krever ny innlasting av modell og profil.
+
+## Kontroll etter avbrutt svar i 0.4.9
+
+Ved manuell POST /capture med control og clip lik true kan klienten
+sende review_key på forhånd. Generer en ny privat engangsverdi med
+16 tilfeldige byte som 32 små heksadesimale tegn for hver kontroll.
+Feltet er forbudt på hendelser. Ved tapt svar må klienten bekrefte
+ordered_ms med GET /status før POST /review med samme nøkkel og
+kamera. Ingen nøkler i status. Som før er kontrollkopiene bare i
+minnet i høyst 180 sekunder og fjernes etter siste del. Ingen ny
+bestilling for å hente dem. Feltet abstentions gir første årsak
+per ubesvart kamera, uten nye modellkall eller endret terskel.
+Ved tilbakeføring til 0.4.8 utelates review_key ved bestilling.

@@ -1,6 +1,7 @@
 """Single-request HA Ingress service. Historical JPEG reads via Core only."""
 import base64
 import secrets
+import re
 import capture
 import hashlib
 import json
@@ -99,7 +100,7 @@ class App:
             self.report = None
 
     def info(self):
-        return dict(version='0.4.8',machine=platform.machine(),available_kib=available(),
+        return dict(version='0.4.9',machine=platform.machine(),available_kib=available(),
                     cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
@@ -107,7 +108,10 @@ class App:
 
     def post(self,path,body):
         if path=='/review':
-            if not self.review or body.get('key') != self.review['key']:
+            key = body.get('key')
+            if (not self.review or time.monotonic() >= self.review['until']
+                    or type(key) is not str or not re.fullmatch('[a-f0-9]{32}',key)
+                    or not secrets.compare_digest(key,self.review['key'])):
                 raise ValueError()
             thumb = self.review['images'][body['camera']]
             start = body.get('offset', 0)
@@ -126,6 +130,13 @@ class App:
             if available() < 950*1024:
                 return dict(error='low_memory')
             received = capture.clock()
+            review_key = None
+            if 'review_key' in body:
+                review_key = body['review_key']
+                if (body.get('control') is not True or body.get('clip') is not True
+                        or type(review_key) is not str or not re.fullmatch('[a-f0-9]{32}',review_key)):
+                    raise ValueError()
+                body = {k:v for k,v in body.items() if k!='review_key'}
             args = capture.admit(self.folder, body, received)
             if not self.reserve(args):
                 return dict(error='cooldown')
@@ -148,7 +159,7 @@ class App:
                     'capture_ms':elapsed, 'total_ms':round(1000*(time.monotonic()-self.last))})
                 self.expiry = time.monotonic()+900
                 if thumbs:
-                    self.review = dict(key=secrets.token_hex(16), images=thumbs, until=time.monotonic()+180)
+                    self.review = dict(key=review_key or secrets.token_hex(16), images=thumbs, until=time.monotonic()+180)
                     return dict(self.report, review_key=self.review['key'])
                 return self.report
             finally:

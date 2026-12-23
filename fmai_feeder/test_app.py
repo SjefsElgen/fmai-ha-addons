@@ -219,6 +219,23 @@ class Capture(unittest.TestCase):
                 self.app.post('/capture',self.claim)
             collect.assert_not_called()
 
+    def test_lost_control_response(self):
+        with patch('capture.collect',return_value=dict(thumbnails={'K3':b'jpeg','K2':b'jpeg'})) as collect, patch('server.execute',return_value=dict(verified=False)):
+            control=dict(control=True,clip=True,review_key='a'*32)
+            for invalid in [self.claim|dict(review_key='a'*32),control|dict(clip=False),
+                            control|dict(review_key=None),control|dict(review_key='x'*32)]:
+                with self.assertRaises(ValueError):
+                    self.app.post('/capture',invalid)
+            self.app.post('/capture',control)
+            self.assertNotIn('a'*32,str(self.app.info()))
+            with self.assertRaises(ValueError):
+                self.app.post('/review',dict(key='b'*32,camera='K3'))
+            self.assertEqual(self.app.post('/review',dict(key='a'*32,camera='K3'))['size'],4)
+            with patch('time.monotonic',return_value=self.app.review['until']):
+                with self.assertRaises(ValueError):
+                    self.app.post('/review',dict(key='a'*32,camera='K2'))
+            collect.assert_called_once()
+
     def test_control_review_once(self):
         with patch('capture.collect',return_value=dict(thumbnails={'K1':b'jpeg'})), \
                 patch('server.execute',return_value=dict(verified=False)) as run:
@@ -412,3 +429,15 @@ class Alignment(unittest.TestCase):
         self.assertFalse(agrees(coarse,detail,.399))
         self.assertTrue(agrees(coarse,detail,.45))
         self.assertFalse(agrees(np.array([.55,0,.45,0]),detail,.8))
+
+    def test_detail_refusal_is_local_and_explained(self):
+        import numpy as np
+        from packing import Tile,unpack
+        from detect import classify,overlap
+        tiles=[[Tile(0,(552,32,88,88),(0,0,140,140),True)]]
+        reasons={}
+        pred=unpack(tiles,[[1920,1080],[1920,1080]],
+                    np.array([[[550,40,630,100]]])/640,
+                    np.array([[[0,1,0,0]]]),classify,overlap,reasons)
+        self.assertEqual(reasons,{0:'clipped_detail'})
+        self.assertEqual(pred,[None,dict(bird=[],squirrel=[])])

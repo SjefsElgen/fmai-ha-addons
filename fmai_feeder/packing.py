@@ -88,10 +88,14 @@ def agrees(coarse, detail, iou):
             max(coarse[j] for j in (1,2,3) if j!=label)<=.02)
 
 
-def unpack(tiles,sizes,boxes,scores,classify,overlap):
+def unpack(tiles,sizes,boxes,scores,classify,overlap,reasons=None):
     import numpy as np
     groups = [[] for _ in sizes]
     uncertain = set()
+    def reject(view, reason):
+        uncertain.add(view)
+        if reasons is not None:
+            reasons.setdefault(view,reason)
     for parts,bs,ps in zip(tiles,boxes,scores,strict=True):
         for box,p in zip(bs,ps,strict=True):
             if p[0]>=.65:
@@ -99,16 +103,17 @@ def unpack(tiles,sizes,boxes,scores,classify,overlap):
             x,y,r,b = box*640
             tile = next((z for z in parts if z.contains((x+r)/2,(y+b)/2)),None)
             if not tile:
-                uncertain.update(z.view for z in parts)
+                for z in parts:
+                    reject(z.view,'padding')
                 continue
             l,t,w,h = tile.dest
             if any(z!=tile and x<z.dest[0]+z.dest[2] and r>z.dest[0] and
                    y<z.dest[1]+z.dest[3] and b>z.dest[1] for z in parts):
-                uncertain.add(tile.view)
+                reject(tile.view,'cross_tile')
                 continue
             pos = tile.restore((x,y,r,b),sizes[tile.view])
             if pos is None:
-                uncertain.add(tile.view)
+                reject(tile.view,'clipped_detail')
                 continue
             groups[tile.view].append((tile.detail,pos,p))
     answers = []
@@ -125,11 +130,13 @@ def unpack(tiles,sizes,boxes,scores,classify,overlap):
                 keep.append((pos,p))
             elif (len(hits)!=1 or hits[0] in matched or not agrees(
                     p,fine[hits[0]][1],overlap(pos,fine[hits[0]][0]))):
-                uncertain.add(i)
+                reject(i,'duplicate_conflict')
             else:
                 matched.add(hits[0])
         answers.append(None if i in uncertain else classify(
             [np.asarray(z) for z,p in keep],[p for z,p in keep],(0,0,640,640)))
+        if answers[-1] is None and i not in uncertain:
+            reject(i,'class_or_box')
     return answers
 
 
