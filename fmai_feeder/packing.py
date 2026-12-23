@@ -60,12 +60,12 @@ def pack(cameras,frames,profile):
             raise ValueError('scene mismatch')
         if paired:
             for j,crop in enumerate(camera.get('detail',[])):
-                if j>=3 or i%2 or len(crop)!=4 or any(type(k)!=int for k in crop):
+                if j>=4 or i%2 or len(crop)!=4 or any(type(k)!=int for k in crop):
                     raise ValueError('bad detail layout')
                 x,y,a,b = crop
                 if a!=b or not (0<=x<x+a<=w and 0<=y<y+b<=h):
                     raise ValueError('bad detail region')
-                parts.append(Tile(i,(552,32+j*192,88,88),tuple(crop),True))
+                parts.append(Tile(i,(552,(32,224,416,544)[j],88,88),tuple(crop),True))
         with Image.open(BytesIO(data),formats=['JPEG']) as im:
             rgb = im.convert('RGB')
             for tile in parts:
@@ -159,7 +159,7 @@ def validate_profile(profile):
             raise ValueError('size')
         w,h = size
         cells,detail = cam.get('cells'),cam.get('detail',[])
-        if type(cells)!=list or type(detail)!=list or len(detail)>3:
+        if type(cells)!=list or type(detail)!=list or len(detail)>4:
             raise ValueError('regions')
         for cell in cells:
             if (type(cell)!=list or len(cell)!=5 or type(cell[0])!=str

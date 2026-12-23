@@ -118,6 +118,59 @@ class Capture(unittest.TestCase):
             context.start()
             self.addCleanup(context.stop)
 
+    def test_saved_capacity_and_serial_queue(self):
+        # Relative event times, with no spare capacity at startup.
+        events = [0,446212,1386261,1590232,1681251,4821715,6438941,7241603,
+                  8562843,8642667,10703801,10736839,10903341,10982311,14755610,15448830]
+        with patch('server.time.monotonic', return_value=0) as mono:
+            app = App(self.folder)
+            end = 0
+            waits = []
+            for at in events:
+                mono.return_value = max(end,at)/1000
+                waits.append(max(0,end-at))
+                args = ({'camera':{'burst':True}}, {'clip':False}, at, {}, False)
+                self.assertTrue(app.reserve(args))
+                self.assertFalse(app.reserve(args))
+                end = at+47040
+            self.assertEqual(max(waits),14002)
+
+    def test_burst_opt_in_and_recovery(self):
+        import capture,json
+        for v in self.profile.values():
+            v['burst'] = True
+        raw = json.dumps(self.profile).encode()
+        (self.folder/'profile').write_bytes(raw)
+        claim = self.claim | {'profile_sha256':hashlib.sha256(raw).hexdigest()}
+        args = capture.admit(self.folder,claim,40000)
+        with self.assertRaises(ValueError):
+            capture.admit(self.folder,claim,40001)
+        with patch('server.time.monotonic',return_value=0) as mono:
+            app = App(self.folder)
+            mono.return_value = 1000
+            for i in range(3):
+                mono.return_value += 30
+                self.assertTrue(app.reserve((*args[:2],10000+i*30000,*args[3:])))
+                self.assertFalse(app.reserve())
+            mono.return_value += 30
+            self.assertFalse(app.reserve((*args[:2],100000,*args[3:])))
+            mono.return_value += 180
+            self.assertTrue(app.reserve())
+            self.assertFalse(app.reserve(args))
+
+    def test_fourth_detail_does_not_add_model_input(self):
+        from PIL import Image
+        from packing import pack
+        out=io.BytesIO()
+        Image.new('RGB',(1920,1080)).save(out,'JPEG')
+        self.profile['K3']['detail']=[[100*i,0,100,100] for i in range(4)]
+        batch,tiles,_=pack(sorted(self.profile),[out.getvalue()]*4,self.profile)
+        self.assertEqual(batch.shape,(3,3,640,640))
+        self.assertEqual(tiles[-1][4].dest,(552,544,88,88))
+        self.profile['K3']['detail'].append([0,0,100,100])
+        with self.assertRaises(ValueError):
+            pack(sorted(self.profile),[out.getvalue()]*4,self.profile)
+
     def test_bad_admission_before_network(self):
         with patch('capture.collect') as collect:
             for alteration in [dict(round=5004),dict(round=10006),dict(limits={}),

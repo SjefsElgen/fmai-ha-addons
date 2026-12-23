@@ -64,7 +64,31 @@ class App:
         self.report = None
         self.review = {}
         self.last = -1000
+        self.last_event = None
+        self.credit = 180
+        self.updated = time.monotonic()
         self.expiry = 0
+
+    def reserve(self, args=None):
+        # One slot initially, one earned per three minutes, at most three
+        # saved. A control consumes all accumulated burst allowance.
+        now = time.monotonic()
+        stamp = None
+        if (args and not args[-1] and not args[1].get('clip') and
+                all(c.get('burst') is True for c in args[0].values())):
+            stamp = args[2]
+        credit = min(540, self.credit + now - self.updated)
+        if stamp is None or self.last_event is None:
+            if now-self.last < 180:
+                return False
+        elif stamp-self.last_event < 30000:
+            return False
+        if credit < 180:
+            return False
+        self.credit = credit-180 if stamp is not None else 0
+        self.last_event = stamp
+        self.last = self.updated = now
+        return True
 
     def cleanup(self):
         if time.monotonic() >= self.review.get("until", 0):
@@ -75,7 +99,7 @@ class App:
             self.report = None
 
     def info(self):
-        return dict(version='0.4.0',machine=platform.machine(),available_kib=available(),
+        return dict(version='0.4.1',machine=platform.machine(),available_kib=available(),
                     cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
@@ -94,7 +118,7 @@ class App:
                 del self.review['images'][body['camera']]
             return dict(jpeg=base64.b64encode(part).decode(), size=len(thumb))
         if path=='/capture':
-            if time.monotonic()-self.last < 180:
+            if self.last_event is None and time.monotonic()-self.last < 180:
                 return dict(error='cooldown')
             state = self.info()
             if set(state['ready']) != {'profile', 'model'} or any(state['offsets'].values()):
@@ -102,7 +126,8 @@ class App:
             if available() < 950*1024:
                 return dict(error='low_memory')
             args = capture.admit(self.folder, body, capture.clock())
-            self.last = time.monotonic()
+            if not self.reserve(args):
+                return dict(error='cooldown')
             self.review = {}
             self.report = None
             try:
@@ -135,7 +160,8 @@ class App:
                 with (self.folder/'images').open('rb') as f:
                     if hashlib.file_digest(f,'sha256').hexdigest()!=expected:
                         return dict(error='changed_group')
-            self.last=time.monotonic()
+            if not self.reserve():
+                return dict(error='cooldown')
             self.report=None
             try:
                 self.report=execute(self.folder)
