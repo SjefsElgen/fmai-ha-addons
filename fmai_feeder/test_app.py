@@ -135,6 +135,33 @@ class Capture(unittest.TestCase):
                 end = at+47040
             self.assertEqual(max(waits),14002)
 
+    def test_video_admission_keeps_original_target_and_cooldown(self):
+        import capture,json
+        def order():
+            raw=json.dumps(self.profile).encode()
+            (self.folder/'profile').write_bytes(raw)
+            return self.claim | {'profile_sha256':hashlib.sha256(raw).hexdigest()}
+        self.profile['K1']['clip']=True
+        with self.assertRaises(ValueError):
+            capture.admit(self.folder,order(),17000)
+        for cam in self.profile.values():
+            cam.update(clip=True,burst=True)
+        body=order()
+        args=capture.admit(self.folder,body,40000)
+        self.assertTrue(args[1]['clip'])
+        self.assertEqual(args[2],10000)
+        for now in (9999,40001):
+            with self.assertRaises(ValueError):
+                capture.admit(self.folder,body,now)
+        with patch('capture.clock',return_value=17000), patch('server.time.sleep') as sleep, \
+                patch('capture.collect',return_value={'error':'incomplete'}) as collect:
+            response=self.app.post('/capture',body)
+            sleep.assert_called_once_with(23)
+            self.assertEqual(collect.call_args.args[3],10000)
+            self.assertEqual(response['capture']['admission_delay_ms'],7000)
+            self.assertEqual(self.app.post('/capture',body)['error'],'cooldown')
+            collect.assert_called_once()
+
     def test_burst_opt_in_and_recovery(self):
         import capture,json
         for v in self.profile.values():

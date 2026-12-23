@@ -198,12 +198,15 @@ def admit(folder, body, now):
     # Single-threaded HTTPServer may still be finishing the previous
     # request. Never move a queued event forward to the arrival time.
     burst = all(c.get('burst') is True and not c.get('clip') for c in profile.values())
+    # A pinned video order may arrive during the existing readiness wait.
+    # Leave the event time, reservation interval and source limits untouched.
+    video = all(cam.get('clip') is True for cam in profile.values())
     stamp, limits = body.get('round'), body.get('limits')
     if (set(body) != {'round', 'limits', 'profile_sha256'} or type(stamp) is not int
-            or not 0 <= now - stamp <= (30000 if burst else 5000) or type(limits) is not dict
+            or not 0 <= now - stamp <= (30000 if burst or video else 5000) or type(limits) is not dict
             or set(limits) != set(registry)
             or any(type(n) is not int or not 0 < n <= CAP for n in limits.values())
             or body['profile_sha256'] != sha256(raw).hexdigest()):
         raise ValueError('claim')
-    options['clip'] = all(cam.get('clip') is True for cam in profile.values())
+    options['clip'] = video
     return profile, options, stamp, limits, False

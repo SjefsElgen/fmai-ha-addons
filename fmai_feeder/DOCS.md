@@ -85,3 +85,13 @@ fortsatt returnere gyldige målinger. Feil i dekoderprosessen, lavt
 minne eller tidsavbrudd stanser fortsatt hele kontrollen. Ingen
 delmålinger kan brukes til å bekrefte en telling. Ingen endring av
 modell eller ordinær bildevei. Forrige kilde er 0.4.2.
+
+## Transporttid i 0.4.4
+
+Når hele den private profilen bruker video, kan en bestilling ankomme
+inntil 30 sekunder etter hendelsen. Appen venter bare resten av de
+opprinnelige 30 sekundene før uttak. Tidsvinduet for opptak flyttes
+aldri. Svaret viser admission_delay_ms i capture for slike bestillinger.
+Fortsatt bare én bestilling på 180 sekunder ved video. Ingen automatisk
+repetisjon. Ved tilbakeføring kan 0.4.3 bygges med nytt versjonsnummer
+og samme profil. Last inn modell og profil etter omstart.
