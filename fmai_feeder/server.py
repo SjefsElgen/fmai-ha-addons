@@ -3,6 +3,7 @@ import base64
 import secrets
 import re
 import capture
+import quick as trigger
 import hashlib
 import json
 import os
@@ -34,11 +35,11 @@ def swapped():
                if s.startswith(('pswpin ','pswpout ')))
 
 
-def execute(folder, notify=None):
+def execute(folder, notify=None, *, quick=False):
     start,free,swap = time.monotonic(),available(),swapped()
     if free < 950*1024:
         return dict(error='low_memory',available_kib=free)
-    with subprocess.Popen([sys.executable,'-I','-B','detect.py',str(folder)],
+    with subprocess.Popen([sys.executable,'-I','-B','detect.py',str(folder)]+(['--quick'] if quick else []),
             stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
             env={k:os.environ[k] for k in ('OPENBLAS_NUM_THREADS','OMP_NUM_THREADS') if k in os.environ}) as p:
         low = free
@@ -52,7 +53,7 @@ def execute(folder, notify=None):
                         notify(json.loads((folder/'first').read_bytes()))
                         notify=None
                     low = min(low,available())
-                    if low<320*1024 or swapped()!=swap or time.monotonic()-start>45:
+                    if low<320*1024 or swapped()!=swap or time.monotonic()-start>(10 if quick else 45):
                         return dict(error='capacity_guard',lowest_kib=low)
             if p.returncode:
                 return dict(error='invalid_batch_or_runtime')
@@ -106,7 +107,7 @@ class App:
     def info(self):
         path=self.folder/'profile'
         cameras=sorted(json.loads(path.read_bytes())) if path.is_file() else []
-        return dict(cameras=cameras,version='0.5.0',machine=platform.machine(),available_kib=available(),
+        return dict(cameras=cameras,version='0.5.1',machine=platform.machine(),available_kib=available(),
                     cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
@@ -143,7 +144,15 @@ class App:
                         or type(review_key) is not str or not re.fullmatch('[a-f0-9]{32}',review_key)):
                     raise ValueError()
                 body = {k:v for k,v in body.items() if k!='review_key'}
+            snapshot=body.get('snapshot',False)
+            live=body.get('live',False)
+            if type(snapshot)!=bool or type(live)!=bool or (live and
+                    (not snapshot or not review_key or 'ordered_ms' in body)):
+                raise ValueError()
+            body={k:v for k,v in body.items() if k not in ('snapshot','live')}
             origin=body.get('origin')
+            if snapshot and not origin:
+                raise ValueError()
             if 'origin' in body:
                 if type(origin) is not str:
                     raise ValueError()
@@ -152,14 +161,21 @@ class App:
             if origin is not None and (origin not in args[0] or not args[1].get('clip')
                     or args[1].get('illumination') or (args[-1] and not review_key)):
                 raise ValueError()
+            if live:
+                args=(*args[:2],received,*args[3:])
             if not self.reserve(args):
                 return dict(error='cooldown')
             self.review = {}
             self.report = None
             try:
+                if snapshot:
+                    initial=trigger.snapshot(self.folder,args,origin,execute,live or not args[-1])
+                    if notify:
+                        notify(dict(ordered_ms=args[2],first=initial,verified=False,
+                                    elapsed_ms=round(1000*(time.monotonic()-self.last))))
                 # A recent recording may not yet be addressable. Wait once,
                 # without polling, while retaining the original event timestamp.
-                if not args[-1]:
+                if live or not args[-1]:
                     time.sleep(max(0, min(30, (args[2]+30000-capture.clock())/1000)))
                     if available() < 950*1024:
                         return dict(error='low_memory')
@@ -170,7 +186,7 @@ class App:
                 elapsed = round(1000*(time.monotonic()-self.last))
                 if 'error' in evidence or args[1].get('illumination'):
                     result={}
-                elif origin:
+                elif origin and not snapshot:
                     (self.folder/'origin').write_text(origin)
                     def early(first):
                         if notify:
@@ -179,6 +195,8 @@ class App:
                     result=execute(self.folder,early)
                 else:
                     result=execute(self.folder)
+                if snapshot:
+                    result["first"]=initial
                 self.report = dict(result, **{'capture':evidence, 'verified':False,
                     'capture_ms':elapsed, 'total_ms':round(1000*(time.monotonic()-self.last))})
                 self.expiry = time.monotonic()+900

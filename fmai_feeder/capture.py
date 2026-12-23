@@ -40,8 +40,10 @@ def get_frame(entry, camera, stamp, cap, deadline):
     connection = HTTPConnection('supervisor', timeout=15 if video else 5)
     route = 'video' if video else 'snapshot'
     path = '/core/api/unifiprotect/' + route + '/' + entry + '/' + camera + '/' + (
-        '/'.join(stamp) if video else stamp)
+        '/'.join(stamp) if video else stamp or "")
     try:
+        if stamp is None:
+            path = "/core/api/camera_proxy/" + camera
         connection.request('GET', path, headers={
             'Authorization': 'Bearer ' + os.environ['SUPERVISOR_TOKEN'],
             'Accept': mime, 'Cache-Control': 'no-store'})

@@ -118,6 +118,46 @@ class Capture(unittest.TestCase):
             context.start()
             self.addCleanup(context.stop)
 
+    def test_snapshot_before_video_and_same_budget(self):
+        events=[]
+        def snap(entry,cam,stamp,cap,deadline):
+            self.assertEqual(cam,'camera.k2')
+            self.assertIsNone(stamp)
+            events.append('image')
+            return dict(data=b'jpeg',bytes=4,requested_ms=1,received_ms=2,sha256='1'*64)
+        def analyze(folder,quick=False):
+            events.append('quick' if quick else 'full')
+            self.assertEqual((folder/'trigger.jpg').exists(),quick)
+            return dict(pred=None,cpu_ms=2,peak_kib=4) if quick else dict(views=[])
+        def clips(folder,profile,options,at,limits,review):
+            self.assertEqual(at,10005)
+            self.assertEqual(limits['K2'],4999996)
+            self.assertTrue(options['clip'])
+            events.append('video')
+            return {}
+        with patch('capture.get_frame',side_effect=snap), patch('server.execute',side_effect=analyze), \
+                patch('server.time.sleep',side_effect=lambda _:events.append('wait')), \
+                patch('capture.collect',side_effect=clips):
+            c=dict(control=True,clip=True,review_key='d'*32,origin='K2',snapshot=True,live=True)
+            r=self.app.post('/capture',c,lambda _:events.append('answer'))
+            self.assertEqual(r['first']['state'],'uncertain')
+            self.assertEqual(events,['image','quick','answer','wait','video','full'])
+            self.assertEqual(self.app.post('/capture',c)['error'],'cooldown')
+
+    def test_snapshot_failure_still_uses_four_clips(self):
+        early=[]
+        c=dict(control=True,clip=True,review_key='d'*32,origin='K3',snapshot=True)
+        with patch('capture.get_frame',return_value=dict(error='source_http')), \
+                patch('capture.collect',return_value={}) as clips,patch('server.execute',return_value={}):
+            for bad in (c|dict(live=True,ordered_ms=1),c|dict(origin='K6'),c|dict(snapshot=1)):
+                with self.assertRaises(ValueError):
+                    self.app.post('/capture',bad)
+            r=self.app.post('/capture',c,early.append)
+            self.assertEqual(early[0]['first'],r['first'])
+            self.assertEqual(r['first']['error'],'source')
+            self.assertEqual(clips.call_args.args[4]['K3'],3000000)
+            clips.assert_called_once()
+
     def test_saved_capacity_and_serial_queue(self):
         # Relative event times, with no spare capacity at startup.
         events = [0,446212,1386261,1590232,1681251,4821715,6438941,7241603,

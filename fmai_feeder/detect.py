@@ -87,6 +87,10 @@ def infer(engine,batch):
 def run(folder):
     os.nice(10)
     begin = time.monotonic()
+    if sys.argv[-1]=="--quick":
+        from quick import predict
+        return dict(predict(folder),cpu_ms=round(1000*time.process_time()),
+                    peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     import numpy as np
     import onnxruntime as ort
     from packing import pack, unpack, preview

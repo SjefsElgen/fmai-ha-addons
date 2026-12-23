@@ -204,3 +204,24 @@ artsfunn. Ingen forespørsel til en ekstern modell.
 Ved tilbakeføring til 0.4.9 utelates origin og species. Samme profil
 og felles detektor kan gjenbrukes. Etter oppstart må runtimefiler
 lastes inn igjen. Ingen varig journal eller automatisk HA-trigger.
+
+## Ett bilde før opptak i 0.5.1
+
+I Ingress velger du første kamera og korte opptak. Ved manuell kontroll
+med live og snapshot satt til true setter appen tidspunkt ved mottak.
+Utelat live ved historisk kontroll med ordered_ms. Ved tildelt hendelse
+med snapshot satt til true brukes alltid nåbildet fra den private
+profilens camera_proxy via Supervisor. Bare én GET. Bildet kan avvike
+fra hendelsen og har ingen bekreftet eksponering. Opptakene beholder
+tildelingens tidspunkt. Maks 2 MB og halvparten av kildebudsjettet
+er tilgjengelig for bildet. Disse bytene trekkes fra kameragrensen.
+Ingen ny bestilling ved feil.
+
+Førstevurderingen bruker samme vekter i 448 × 256. Kontroller
+geometrien med scripts/check_quick.py og den godkjente modellfilen
+på en utviklingsmaskin med ONNX. Ingress gir 202 med first før venting
+på video. Ingen treff betyr usikker. Alle fire opptak behandles også da.
+Les /status én gang etter 202. Kontroller ordered_ms og first mot
+kvitteringen. Modellen på opptakene kan gi et annet resultat. Ingen
+publisering. Ved tilbakeføring til 0.5.0 beholdes slug og datavolum.
+Last inn de samme private filene igjen etter omstart.

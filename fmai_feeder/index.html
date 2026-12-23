@@ -8,7 +8,7 @@
 <label>Bilder<input type=file id=images accept=".zip"></label>
 <button id=run>Kjør på Green</button></details>
 <label>Første vinkel <select id=origin></select></label>
-<label><input type=checkbox id=clip checked> Bruk korte opptak og vis første vurdering</label><button id=capture>Hent og tell fra fire kameraer</button><small>Én lokal kontroll fra 30 sekunder tilbake med konfigurert profil og modell.</small><button id=clear>Fjern lokale data</button>
+<label><input type=checkbox id=clip checked> Hent ett bilde nå og kontroller med fire opptak</label><button id=capture>Hent og tell fra fire kameraer</button><small>Én lokal kontroll med konfigurert profil og modell.</small><button id=clear>Fjern lokale data</button>
 <p id=quick role=status></p><p id=msg role=status></p><p>Overlappende sitteplasser samordnes bare med en lokal kamerakalibrering. Eksponeringstidene er ukjente. Ingen resultater sendes til produksjon.</p>
 <details><summary>Målinger og bokser</summary><pre></pre></details>
 <script>
@@ -37,14 +37,14 @@ async function show(action){
   if(!action)for(const name of r.cameras||[]) el('origin').add(new Option(name,name));
   if(action==='clear')r=await api('clear',{});
   if(action==='capture'){
-   el('msg').textContent='Henter fire bilder og analyserer på Green …';
+   el('msg').textContent='Henter bilde fra valgt kamera …';
    const clip=el('clip').checked,origin=el('origin').value;
    const key=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
-   r=await api('capture',{control:true,clip,...(clip&&origin?{origin,review_key:key}:{})});
+   r=await api('capture',{control:true,clip,...(clip&&origin?{origin,review_key:key,snapshot:true,live:true}:{})});
    if(r.first&&!r.views){
     const p=r.first.pred,at=r.ordered_ms;
-    el('quick').textContent='Foreløpig på '+r.first.camera+' · '+(p?p.bird.length+' fugl, '+p.squirrel.length+' ekorn':'usikker');
-    el('msg').textContent='Kontrollerer de andre vinklene …';
+    el('quick').textContent='Foreløpig på '+r.first.camera+' · '+(p?[p.bird.length?'fugl':'',p.squirrel.length?'ekorn':''].filter(Boolean).join(' og '):'usikker');
+    el('msg').textContent='Kontrollerer alle fire opptakene …';
     r=await api('status');
     if(r.result?.capture?.ordered_ms!==at)throw Error('Ingen ferdig kontroll for dette tidspunktet.');
    }
