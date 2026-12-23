@@ -199,6 +199,10 @@ class Capture(unittest.TestCase):
         self.assertEqual(batch.shape,(3,3,640,640))
         self.assertEqual(tiles[-1][5].dest,(552,128,88,88))
         self.profile["K3"]["detail"].append([0,0,100,100])
+        batch,tiles,_=pack(sorted(self.profile),[out.getvalue()]*4,self.profile)
+        self.assertEqual(batch.shape,(3,3,640,640))
+        self.assertEqual(tiles[-1][6].dest,(552,320,88,88))
+        self.profile["K3"]["detail"].append([0,0,100,100])
         with self.assertRaises(ValueError):
             pack(sorted(self.profile),[out.getvalue()]*4,self.profile)
 
@@ -367,3 +371,24 @@ class Alignment(unittest.TestCase):
                        dict(cells=[['p',0,0,1,1]]*2)]:
             with self.assertRaises(ValueError):
                 validate_profile({'K1':cam,'K2':cam|update})
+
+    def test_detail_only_resolves_same_animal_against_background(self):
+        import numpy as np
+        from packing import agrees
+        fine=np.array([.03,.96,0,.01])
+        coarse=np.array([.54,.46,0,0])
+        self.assertTrue(agrees(coarse,fine,.65))
+        self.assertFalse(agrees(coarse,fine,.49))
+        self.assertFalse(agrees(coarse,np.array([.1,.89,.01,0]),.65))
+        self.assertFalse(agrees(np.array([.05,.46,.49,0]),fine,.9))
+        self.assertFalse(agrees(np.array([.54,0,.46,0]),fine,.9))
+        self.assertFalse(agrees(np.array([.05,.46,0,.49]),fine,.9))
+
+    def test_strong_detail_still_requires_spatial_agreement(self):
+        from packing import agrees
+        import numpy as np
+        coarse=np.array([.55,.45,0,0])
+        detail=np.array([.005,.995,0,0])
+        self.assertFalse(agrees(coarse,detail,.399))
+        self.assertTrue(agrees(coarse,detail,.45))
+        self.assertFalse(agrees(np.array([.55,0,.45,0]),detail,.8))

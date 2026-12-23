@@ -99,7 +99,7 @@ class App:
             self.report = None
 
     def info(self):
-        return dict(version='0.4.6',machine=platform.machine(),available_kib=available(),
+        return dict(version='0.4.7',machine=platform.machine(),available_kib=available(),
                     cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},

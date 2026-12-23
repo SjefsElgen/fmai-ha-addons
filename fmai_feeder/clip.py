@@ -30,7 +30,8 @@ def choose(raw, size, tail_ms, illumination=False, cells=None):
         if cells is not None:
             from selection import GRID,observe
             trace,choices=[],{}
-            seek=max(0,target-500)
+            # Seek the original target. Only reuse pre-roll already in this GOP.
+            # Pulling the previous GOP for context can multiply CPU cost.
         src.seek(int(seek / tick), stream=stream, backward=True, any_frame=False)
         before = previous = key = None
         signal = []

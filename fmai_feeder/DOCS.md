@@ -121,3 +121,20 @@ residual_ms måles mot justert mål. Fysisk eksponering er ukjent.
 En femte detaljrute for et kamera kan bruke ledig plass i samme
 tensor. Ingen utvidelse av bytegrense, antall modellkall eller
 lagringstid. Fjern dynamic og femte detaljrute før tilbakeføring.
+
+## Begrenset dekoding og detaljbekreftelse i 0.4.7
+
+Søk fra opprinnelig mål for å unngå en ekstra gruppe videobilder.
+Bare tilgjengelige bilder før målet i samme gruppe brukes som
+kontekst. En sjette rute på 88×88 kan bruke ledig plass i samme
+tensor. Ved én entydig overlapp med et detaljutsnitt må grovbildet
+støtte samme dyr med minst 0,35 og minst 0,98 samlet sannsynlighet
+på dette dyret og bakgrunn. Ved usikker grovboks kreves minst
+0,90 på detaljen og IoU 0,50 eller 0,98 på detaljen og IoU 0,40.
+Uenighet mellom arter, flere treff, avkuttet detalj og usikre
+selvstendige bokser fører fortsatt til avståelse. Ingen overføring
+av tillit mellom kameraer. Fjern sjette detaljrute før tilbakeføring.
+
+Det dynamiske valget beholder høyst ni kandidater per kamera,
+med 50 ms mellom målpunktene. Kun det valgte bildet kodes og
+sendes til modellen. Dekoderen har samme minne- og tidsvakter.

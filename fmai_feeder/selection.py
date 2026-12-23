@@ -1,7 +1,7 @@
 """Bounded media-time alignment inside a single four-camera decode."""
 from statistics import median
 
-GRID = (-200,-100,0,100,200)
+GRID = tuple(range(-200,201,50))
 
 
 def observe(track, frame, relative, cells):

@@ -60,12 +60,12 @@ def pack(cameras,frames,profile):
             raise ValueError('scene mismatch')
         if paired:
             for j,crop in enumerate(camera.get('detail',[])):
-                if j>=5 or i%2 or len(crop)!=4 or any(type(k)!=int for k in crop):
+                if j>=6 or i%2 or len(crop)!=4 or any(type(k)!=int for k in crop):
                     raise ValueError('bad detail layout')
                 x,y,a,b = crop
                 if a!=b or not (0<=x<x+a<=w and 0<=y<y+b<=h):
                     raise ValueError('bad detail region')
-                parts.append(Tile(i,(552,(32,224,416,544,128)[j],88,88),tuple(crop),True))
+                parts.append(Tile(i,(552,(32,224,416,544,128,320)[j],88,88),tuple(crop),True))
         with Image.open(BytesIO(data),formats=['JPEG']) as im:
             rgb = im.convert('RGB')
             for tile in parts:
@@ -76,6 +76,16 @@ def pack(cameras,frames,profile):
             del rgb
         tiles[index].extend(parts)
     return batch,tiles,sizes
+
+
+def agrees(coarse, detail, iou):
+    """Allow only one clear fine animal over an ambiguous background duplicate."""
+    label=int(detail.argmax())
+    if label==int(coarse.argmax()) and coarse.max()>=.65 and sorted(coarse)[-1]-sorted(coarse)[-2]>=.2:
+        return True
+    return (label in (1,2) and (detail[label]>=.90 and iou>=.50 or detail[label]>=.98 and iou>=.40) and
+            coarse[label]>=.35 and coarse[0]+coarse[label]>=.98 and
+            max(coarse[j] for j in (1,2,3) if j!=label)<=.02)
 
 
 def unpack(tiles,sizes,boxes,scores,classify,overlap):
@@ -113,8 +123,8 @@ def unpack(tiles,sizes,boxes,scores,classify,overlap):
             hits = [j for j,(z,q) in enumerate(fine) if overlap(z,pos)>=.35]
             if not hits:
                 keep.append((pos,p))
-            elif (len(hits)!=1 or hits[0] in matched or p.argmax()!=fine[hits[0]][1].argmax()
-                  or p.max()<.65 or sorted(p)[-1]-sorted(p)[-2]<.2):
+            elif (len(hits)!=1 or hits[0] in matched or not agrees(
+                    p,fine[hits[0]][1],overlap(pos,fine[hits[0]][0]))):
                 uncertain.add(i)
             else:
                 matched.add(hits[0])
@@ -163,7 +173,7 @@ def validate_profile(profile):
             raise ValueError('size')
         w,h = size
         cells,detail = cam.get('cells'),cam.get('detail',[])
-        if type(cells)!=list or type(detail)!=list or len(detail)>5:
+        if type(cells)!=list or type(detail)!=list or len(detail)>6:
             raise ValueError('regions')
         if cam.get('dynamic') and (len(cells)>12 or w*h>5000000 or
                 len({c[0] for c in cells if isinstance(c,list) and c and type(c[0]) is str})!=len(cells)):
