@@ -135,6 +135,8 @@ def collect(folder, profile, options, stamp_ms, limits, review):
                     info[k].update(timings[i],image_sha256=sha256(data[k]).hexdigest())
                 if illumination:
                     evidence['illumination'] = True
+                    if any('error' in t for t in timings):
+                        evidence['error'] = 'partial_illumination'
                     return evidence
                 offsets = [t['residual_ms'] for t in timings]
                 evidence['selection_spread_ms'] = round(max(offsets)-min(offsets),3)

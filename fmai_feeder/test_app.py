@@ -245,6 +245,20 @@ class Capture(unittest.TestCase):
             run.assert_not_called()
             self.assertEqual(self.app.post('/capture',body)['error'],'cooldown')
 
+    def test_partial_diagnostic_is_not_a_successful_capture(self):
+        import capture
+        def frame(entry,camera,stamp,cap,deadline):
+            return dict(data=b'video',sha256=hashlib.sha256(camera.encode()).hexdigest())
+        times=[dict(luma=[[-2500,10,10,10,10]]) for _ in range(3)]+[dict(error='invalid time')]
+        with patch('capture.clock',return_value=85000), patch('capture.get_frame',side_effect=frame), \
+                patch('capture.decode_group',return_value=dict(times=times)),patch('server.execute') as run:
+            result=self.app.post('/capture',dict(control=True,illumination=True,ordered_ms=50000))
+            self.assertEqual(result['capture']['error'],'partial_illumination')
+            self.assertEqual(result['capture']['frames']['K4']['error'],'invalid time')
+            self.assertIn('luma',result['capture']['frames']['K2'])
+            self.assertFalse(result['verified'])
+            run.assert_not_called()
+
     def test_clip_opt_in_and_intervals(self):
         import capture
         profile,options,stamp,limits,review=capture.admit(self.folder,dict(control=True,clip=True),101123)

@@ -10,7 +10,7 @@ Krever minst 950 MiB ledig ved start. Vakten kontrollerer tilgjengelig minne, sy
 
 Bruk Git og Python 3.12. Fra roten av den gjennomgåtte GitHub-revisjonen kjøres
 `python3 scripts/package_app.py fmai_feeder --ref HEAD --out /tmp`.
-Kontroller arkiv og provenance.json. Bygg med `docker build -t fmai-feeder:0.4.2 fmai_feeder`
+Kontroller arkiv og provenance.json. Bygg med `docker build -t fmai-feeder:0.4.3 fmai_feeder`
 på ARM64 eller AMD64. Supervisor bygger for målarkitekturen. Basebildet er låst til en flerplattformdigest og Python-hjul til SHA-256. Test uten modell med `cd fmai_feeder && python3 -B -m unittest`. Ved første installasjon er tilbakeføring å stoppe og fjerne bare denne appen. Den deler ingen volum med journal eller andre apper.
 
 ## Ingress API
@@ -75,3 +75,13 @@ millisekunder i forhold til videosporets slutt og gjennomsnittlig
 gråtoneverdi i fire indre kvadranter. Ingen lydanalyse, modellkjøring,
 JPEG-retur eller nye triggere. Tallene beviser ikke eksponeringstid.
 Fjern denne funksjonen ved å bygge 0.4.1-kilden med nytt versjonsnummer.
+
+## Tidskontroll i 0.4.3
+
+For YUV420 leses lysstyrken direkte fra Y-planet. Verdiene er beholdt
+i kildens eget område og skal bare sammenlignes innen samme spor.
+En ugyldig tidsserie har error og ingen luma. Andre kameraer kan
+fortsatt returnere gyldige målinger. Feil i dekoderprosessen, lavt
+minne eller tidsavbrudd stanser fortsatt hele kontrollen. Ingen
+delmålinger kan brukes til å bekrefte en telling. Ingen endring av
+modell eller ordinær bildevei. Forrige kilde er 0.4.2.

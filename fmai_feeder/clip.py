@@ -44,7 +44,13 @@ def choose(raw, size, tail_ms, illumination=False):
             if illumination:
                 if pos >= duration-3000:
                     # Only frame-relative time and four spatial averages leave this process.
-                    y = frame.to_ndarray(format='gray')
+                    if frame.format.name in ('yuv420p','yuvj420p'):
+                        import numpy as np
+                        plane = frame.planes[0]
+                        y = np.ndarray((frame.height,frame.width), dtype=np.uint8,
+                                       buffer=plane, strides=(plane.line_size,1))
+                    else:
+                        y = frame.to_ndarray(format='gray')
                     h,w = y.shape
                     means = [round(float(y[r*h//10:(r+4)*h//10:16,
                                           c*w//10:(c+4)*w//10:16].mean()),2)
@@ -78,7 +84,18 @@ if __name__ == '__main__':
     for i,k in enumerate(sorted(profile)):
         raw = (root/f'{i}.mp4').read_bytes()
         measure = (root/'illumination').exists()
-        output, timing = choose(raw, profile[k]['size'], 3000 if measure else 500, measure)
+        try:
+            output, timing = choose(raw, profile[k]['size'], 3000 if measure else 500, measure)
+        except (ValueError,OSError) as exc:
+            if not measure:
+                raise
+            # Keep evidence of partial diagnostics without exposing input or
+            # decoder error strings. Never feed these measurements to inference.
+            reason = str(exc)
+            allowed = {'stream count','stream metadata','duration','short recording',
+                       'invalid frame','invalid time','missing target'}
+            output = None
+            timing = dict(error=reason if reason in allowed else 'decoder',exposure_ms=None)
         if output is not None:
             (root/f'{i}.jpg').write_bytes(output)
         timings.append(timing)
