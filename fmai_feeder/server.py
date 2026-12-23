@@ -107,7 +107,7 @@ class App:
     def info(self):
         path=self.folder/'profile'
         cameras=sorted(json.loads(path.read_bytes())) if path.is_file() else []
-        return dict(cameras=cameras,version='0.5.5',machine=platform.machine(),available_kib=available(),
+        return dict(cameras=cameras,version='0.5.6',machine=platform.machine(),available_kib=available(),
                     cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
@@ -132,7 +132,7 @@ class App:
             if self.last_event is None and time.monotonic()-self.last < 180:
                 return dict(error='cooldown')
             state = self.info()
-            if set(state['ready']) - {'species'} != {'profile', 'model'} or any(state['offsets'].values()):
+            if set(state['ready']) - ({'species','images'} if 'album_sha256' in body else {'species'}) != {'profile', 'model'} or any(state['offsets'].values()):
                 return dict(error='not_ready')
             if available() < 950*1024:
                 return dict(error='low_memory')
@@ -157,7 +157,19 @@ class App:
                 if type(origin) is not str:
                     raise ValueError()
                 body={k:v for k,v in body.items() if k!='origin'}
+            album=body.get('album_sha256')
+            if 'album_sha256' in body:
+                if (not origin or snapshot or 'control' in body or type(album)!=str
+                        or not re.fullmatch('[a-f0-9]{64}',album)):
+                    raise ValueError('album order')
+                body={k:v for k,v in body.items() if k!='album_sha256'}
             args = capture.admit(self.folder, body, received)
+            if album:
+                if not args[1].get('clip') or args[-1] or not (self.folder/'images').is_file():
+                    raise ValueError('album source')
+                with (self.folder/'images').open('rb') as f:
+                    if hashlib.file_digest(f,'sha256').hexdigest()!=album:
+                        return dict(error='changed_group')
             if origin is not None and (origin not in args[0] or not args[1].get('clip')
                     or args[1].get('illumination') or (args[-1] and not review_key)):
                 raise ValueError()
@@ -168,6 +180,24 @@ class App:
             self.review = {}
             self.report = None
             try:
+                if album:
+                    from datetime import datetime, timezone
+                    import zipfile
+                    stamp=datetime.fromtimestamp(args[2]/1000,timezone.utc).isoformat(
+                        timespec='milliseconds').replace('+00:00','Z').replace(':','-')
+                    try:
+                        with zipfile.ZipFile(self.folder/'images') as archive:
+                            if archive.namelist()!=[origin+'-'+stamp+'.jpg']:
+                                return dict(error='album_source')
+                    except zipfile.BadZipFile:
+                        return dict(error='album_source')
+                    photo=execute(self.folder)
+                    (self.folder/'images').unlink(missing_ok=True)
+                    views=photo.get('views',[])
+                    if len(views)!=1 or views[0].get('camera')!=origin or photo.get('error'):
+                        return dict(error='album_source')
+                    if notify:
+                        notify(dict(ordered_ms=args[2],album_sha256=album,photograph=photo,verified=False))
                 if snapshot:
                     initial=trigger.snapshot(self.folder,args,origin,execute,live or not args[-1])
                     if notify:
@@ -186,7 +216,7 @@ class App:
                 elapsed = round(1000*(time.monotonic()-self.last))
                 if 'error' in evidence or args[1].get('illumination'):
                     result={}
-                elif origin and not snapshot:
+                elif origin and not snapshot and not album:
                     (self.folder/'origin').write_text(origin)
                     def early(first):
                         if notify:
@@ -195,6 +225,8 @@ class App:
                     result=execute(self.folder,early)
                 else:
                     result=execute(self.folder)
+                if album:
+                    result['album_sha256']=album
                 if snapshot:
                     result["first"]=initial
                 self.report = dict(result, **{'capture':evidence, 'verified':False,

@@ -194,6 +194,11 @@ def validate_profile(profile):
         if type(size)!=list or len(size)!=2 or not all(type(n)==int and n>0 for n in size):
             raise ValueError('size')
         w,h = size
+        if 'search' in cam:
+            area=cam['search']
+            if (type(area)!=list or len(area)!=2 or any(type(k)!=int for k in area)
+                    or not (0<=area[0]<=w-640 and 0<=area[1]<=h-640)):
+                raise ValueError('search')
         cells,detail = cam.get('cells'),cam.get('detail',[])
         if type(cells)!=list or type(detail)!=list or len(detail)>6:
             raise ValueError('regions')

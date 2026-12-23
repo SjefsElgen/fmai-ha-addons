@@ -623,3 +623,57 @@ class FloorAndTime(unittest.TestCase):
                        [(pos,np.array([.02,0,.98,0]))],overlap)
         encoded=json.dumps(dict(views=[dict(pred=pred)]),allow_nan=False)
         self.assertEqual(json.loads(encoded)['views'][0]['pred']['squirrel'],[pos])
+
+
+class AlbumVisit(unittest.TestCase):
+    def test_single_reservation_and_reply_before_video(self):
+        import json
+        import capture
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            profile={f'K{i}':dict(entry='test',entity=f'camera.view_{i}',clip=True) for i in range(1,5)}
+            raw=json.dumps(profile).encode()
+            (root/'profile').write_bytes(raw)
+            for name in ('images','model'):
+                (root/name).write_bytes(b'abc')
+            now=capture.clock()
+            from datetime import datetime,timezone
+            stamp=datetime.fromtimestamp(now/1000,timezone.utc).isoformat(
+                timespec='milliseconds').replace('+00:00','Z').replace(':','-')
+            with zipfile.ZipFile(root/'images','w') as archive:
+                archive.writestr('K2-'+stamp+'.jpg',b'abc')
+            order=dict(origin='K2',round=now,profile_sha256=hashlib.sha256(raw).hexdigest(),
+                       limits=dict.fromkeys(profile,5000000),album_sha256=hashlib.sha256((root/'images').read_bytes()).hexdigest())
+            app=App(root)
+            photo=dict(views=[dict(camera='K2')])
+            sent=[]
+            def collect(*args):
+                self.assertEqual(sent[0]['photograph'],photo)
+                self.assertFalse((root/'images').exists())
+                self.assertEqual(args[3],now)
+                return dict(ordered_ms=now)
+            with patch('server.available',return_value=1100000),patch('time.sleep'),patch(
+                    'capture.collect',side_effect=collect) as get,patch('server.execute',side_effect=[photo,dict(views=[])]):
+                self.assertEqual(app.post('/capture',dict(order,album_sha256='0'*64))['error'],'changed_group')
+                with self.assertRaises(ValueError):
+                    app.post('/capture',dict(order,control=True))
+                result=app.post('/capture',order,sent.append)
+                self.assertEqual(result['album_sha256'],order['album_sha256'])
+                self.assertIs(result['verified'],False)
+                self.assertEqual(app.post('/capture',order)['error'],'cooldown')
+                get.assert_called_once()
+
+    def test_zoom_does_not_add_duplicates_or_squirrels(self):
+        from detect import overlap
+        from focus import recover_birds
+        from PIL import Image
+        import numpy as np
+        data=io.BytesIO()
+        Image.new('RGB',(1920,1080)).save(data,format='JPEG')
+        preds=[dict(bird=[[.1,.6,.2,.7]],squirrel=[])]
+        boxes=np.array([[[.3,.325,.6,.5],[.7,.8,.95,1],[.71,.8,.94,1],[.06,.3,.2,.6]]])
+        scores=np.array([[[.01,.99,0,0]]*3+[[0,0,1,0]]])
+        r=recover_birds({'K1':dict(search=[0,440])},['K1'],[data.getvalue()],[[1920,1080]],
+                        preds,lambda a:(boxes,scores),overlap)
+        self.assertEqual(r['added'],1)
+        self.assertEqual(preds[0]['bird'][1][3],1)

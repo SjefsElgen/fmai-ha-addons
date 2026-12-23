@@ -260,3 +260,22 @@ profile. Ambiguous detections can guide the species crop only with
 a positive bird observation on that same perch and no competing class
 or distinct second proposal. Species remains provisional. No extra
 inference, source or migration. Roll back using 0.5.4 and its profile.
+
+## 0.5.6 · Album and visit
+
+An optional search origin [x,y] in each private camera profile selects
+a 640-pixel square. At most one extra detector input per group is
+allowed, only on an already populated bird view without squirrels.
+No change to the model or the original predictions. A single photograph
+can classify up to three distinct interior boxes with the same session.
+
+An existing photograph reservation may upload one JPEG and send
+POST /capture with album_sha256, origin, round, profile_sha256 and limits.
+This reuses admission and cooldown. The archive name must agree with the
+camera and UTC millisecond time. HTTP 202 returns the photograph result.
+The app then processes one bounded group of four clips for the same
+instant. GET /status shows the most recent local result for 15 minutes.
+A timeout is not permission to retry. Exposure is unverified. These
+estimates never overwrite official counts. No polling, subscriptions or
+new credentials. Reinstall 0.5.5 with its previous profile and both
+pinned models to roll back. As before, restart clears all private inputs.

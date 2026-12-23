@@ -96,3 +96,41 @@ def refine(profile,cameras,frames,sizes,rough,preds,reasons,run,iou):
             del reasons[i]
             recovered.append(cameras[i])
     return recovered
+
+
+def recover_birds(profile,cameras,frames,sizes,preds,run,iou):
+    """At most one native resolution pass for a populated, calibrated view."""
+    import numpy as np
+    from PIL import Image
+    for i,camera in enumerate(cameras):
+        region=profile.get(camera,{}).get('search')
+        pred=preds[i]
+        if not region or not pred or not pred['bird'] or pred['squirrel']:
+            continue
+        x,y=region
+        w,h=sizes[i]
+        if not (0<=x<=w-640 and 0<=y<=h-640):
+            raise ValueError('search')
+        with Image.open(BytesIO(frames[i]),formats=['JPEG']) as im:
+            crop=im.crop((x,y,x+640,y+640)).convert('RGB')
+        boxes,scores=run((np.asarray(crop,dtype='f').transpose(2,0,1)/255)[None])
+        extra=[]
+        for z,p in sorted(zip(boxes[0],scores[0],strict=True),key=lambda row:-row[1][1]):
+            if p[1]<.85:
+                continue
+            l,t,r,b=map(float,z*640)
+            if (r-l<24 or b-t<24 or (l<3 and x) or (t<3 and y)
+                    or (r>637 and x+640<w) or (b>637 and y+640<h)):
+                continue
+            pos=[(x+l)/w,(y+t)/h,(x+r)/w,(y+b)/h]
+            if any(iou(pos,u)>.15 or
+                   (u[0]<=(pos[0]+pos[2])/2<=u[2] and u[1]<=(pos[1]+pos[3])/2<=u[3])
+                   for u in pred['bird']+extra):
+                continue
+            if any(q[2]+q[3]>.25 and iou(pos,a)>.2 for a,q in zip(
+                    ([(x+640*j[0])/w,(y+640*j[1])/h,(x+640*j[2])/w,(y+640*j[3])/h] for j in boxes[0]),scores[0])):
+                continue
+            extra.append(pos)
+        if len(extra)<=2:
+            pred['bird'].extend(extra)
+        return dict(camera=camera,added=len(extra) if len(extra)<=2 else 0)

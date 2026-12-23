@@ -45,6 +45,25 @@ def suggest(path,frames,views,options,front=None):
     with path.open('rb') as f:
         if hashlib.file_digest(f,'sha256').hexdigest()!=SPECIES_SHA:
             raise ValueError('species weights')
+    session=ort.InferenceSession(str(path),options,providers=['CPUExecutionProvider'])
+    result=portrait(session,frames,views,target)
+    if front:
+        result['perch']=front[2]
+    if len(views)==1:
+        others=[]
+        for box in (views[0]['pred'] or {}).get('bird',[]):
+            if len(others)>=2:
+                break
+            if box!=target[1] and candidate([dict(views[0],pred={'bird':[box]})]):
+                others.append(portrait(session,frames,views,(0,box)))
+        if others:
+            result['others']=others
+    return dict(result,cpu_ms=round(1000*(time.process_time()-start)))
+
+
+def portrait(session,frames,views,target):
+    import numpy as np
+    from PIL import Image
     i,box=target
     with Image.open(BytesIO(frames[i]),formats=['JPEG']) as im:
         x,y,r,b=box
@@ -54,10 +73,9 @@ def suggest(path,frames,views,options,front=None):
         rgb=crop.convert('RGB').resize((256,256),Image.Resampling.BILINEAR)
     a=np.asarray(rgb,dtype=np.float32)/255
     data=((a-(.5248,.5372,.5086))/(.2135,.2103,.2622)).astype('f').transpose(2,0,1)
-    session=ort.InferenceSession(str(path),options,providers=['CPUExecutionProvider'])
     code,score=rank(session.run(['logits'],{'crop':data[None]})[0][0])
-    return dict(**(dict(perch=front[2]) if front else {}),model=SPECIES_SHA,camera=views[i]['camera'],box=box,code=code,
-                score=score,verified=False,cpu_ms=round(1000*(time.process_time()-start)))
+    return dict(model=SPECIES_SHA,camera=views[i]['camera'],box=box,
+                code=code,score=score,verified=False)
 
 
 def frontal(views,profile,estimate,rough,reasons,overlap):
