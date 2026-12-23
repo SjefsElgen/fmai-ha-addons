@@ -138,3 +138,17 @@ av tillit mellom kameraer. Fjern sjette detaljrute før tilbakeføring.
 Det dynamiske valget beholder høyst ni kandidater per kamera,
 med 50 ms mellom målpunktene. Kun det valgte bildet kodes og
 sendes til modellen. Dekoderen har samme minne- og tidsvakter.
+
+## Bildevalg og CPU i 0.4.8
+
+Ved felles bevegelse må de valgte bildene i de berørte vinklene
+ligge på samme side av den observerte overgangen. En blanding av
+tom og opptatt sitteplass forkaster fasevalget. Uten gyldig fase
+avstår hele runden. Dette kontrollerer rekkefølge, ikke fysisk tid.
+
+Dekoderen kan stoppe når siste kandidat er dekket ved +200 ms
+dersom alle sitteområder er stabile eller forløpet er for kort
+til tidskorreksjon. Ved mulig endring beholdes kontekst til +350 ms.
+Modellprosessen bruker én CPU-tråd. Samme krav til HD, modell,
+tidsgrenser og minne gjelder. Tilbakeføring til 0.4.7 bruker samme
+profilformat og krever ny innlasting av modell og profil.

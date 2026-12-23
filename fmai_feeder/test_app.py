@@ -340,6 +340,26 @@ class Capture(unittest.TestCase):
 
 
 class Alignment(unittest.TestCase):
+    def test_context_stops_only_after_grid_and_keeps_late_motion(self):
+        import numpy as np
+        from selection import complete
+        def sample(t,x):
+            return t,70,{'p':(np.array([x]),10)}
+        track=[sample(t,0) for t in range(-400,200,50)]
+        self.assertFalse(complete(track))
+        self.assertTrue(complete(track+[sample(200,0)]))
+        self.assertFalse(complete(track+[sample(200,8)]))
+        self.assertTrue(complete(track+[sample(200,8),sample(350,9)]))
+
+    def test_landing_must_be_on_same_side_in_matching_views(self):
+        from selection import same_side
+        marks=[{'p':(-20,20)},{},{'p':(-40,0)},{}]
+        rows=lambda a,b:[(t,None,0) for t in (a,0,b,0)]
+        self.assertFalse(same_side(marks,rows(-20,0)))
+        self.assertFalse(same_side(marks,rows(20,-40)))
+        self.assertTrue(same_side(marks,rows(-20,-40)))
+        self.assertTrue(same_side(marks,rows(20,0)))
+
     def test_shared_motion_only(self):
         from selection import adjustments
         self.assertEqual(adjustments([{},dict(p=(0,40)),dict(p=(80,120)),{}]),

@@ -23,6 +23,32 @@ def observe(track, frame, relative, cells):
     track.append((relative,global_level,features))
 
 
+def complete(track):
+    """Stop once all candidate times and the settling evidence are covered."""
+    if track[-1][0] < GRID[-1]:
+        return False
+    if track[-1][0] >= 350 or track[0][0] > -220:
+        return True
+    # Late movement needs the full observation window. Keep looking if any
+    # region changed appreciably, even if the transition is not yet usable.
+    import numpy as np
+    return all(float(np.abs(row[2][name][0]-base).mean()) < 7
+               for name,(base,_) in track[0][2].items() for row in track[1:])
+
+
+def same_side(changes, rows):
+    """Prevent matching a landing in one view to the previous empty perch."""
+    seen = {}
+    for marks, (position, _, _) in zip(changes, rows, strict=True):
+        for key, (before, after) in marks.items():
+            if before < position < after:
+                return False
+            arrived = position >= after
+            if seen.setdefault(key, arrived) != arrived:
+                return False
+    return True
+
+
 def edges(track):
     import numpy as np
     if (len(track)<6 or track[0][0]>-220 or track[-1][0]<200 or
@@ -65,6 +91,8 @@ def select(groups):
         if any(abs(t)>200 for t in targets):
             continue
         rows=[min(g[1].values(),key=lambda f:abs(f[0]-t)) for g,t in zip(groups,targets)]
+        if linked and not same_side(changes,rows):
+            continue
         errors=[row[0]-t for row,t in zip(rows,targets)]
         if max(map(abs,errors))>125 or max(errors)-min(errors)>250:
             continue

@@ -84,7 +84,7 @@ def run(folder):
             raise ValueError('model')
     cameras,frames = read_group(folder/'images')
     opts = ort.SessionOptions()
-    opts.intra_op_num_threads = 2 if len(frames)==4 else 1
+    opts.intra_op_num_threads = 1
     opts.inter_op_num_threads = 1
     opts.enable_cpu_mem_arena = opts.enable_mem_pattern = False
     for group in ['intra','inter']:

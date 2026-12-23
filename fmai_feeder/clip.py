@@ -28,7 +28,7 @@ def choose(raw, size, tail_ms, illumination=False, cells=None):
         target = duration - tail_ms
         seek=target
         if cells is not None:
-            from selection import GRID,observe
+            from selection import GRID,observe,complete
             trace,choices=[],{}
             # Seek the original target. Only reuse pre-roll already in this GOP.
             # Pulling the previous GOP for context can multiply CPU cost.
@@ -73,7 +73,7 @@ def choose(raw, size, tail_ms, illumination=False, cells=None):
                 for slot in GRID:
                     if slot not in choices or abs(rel-slot)<abs(choices[slot][0]-slot):
                         choices[slot]=(rel,frame,round(float(pos),3))
-                if rel>=350:
+                if complete(trace):
                     break
                 continue
             if pos < target:
