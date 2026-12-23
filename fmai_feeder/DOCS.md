@@ -244,3 +244,10 @@ er null uten kjøring og ellers listen av vinkler som fikk svar.
 Gjelder full analyse og snapshot-modus. Den eldre delte videoprøven
 uten separat førstebilde beholder opprinnelige prediksjoner.
 Ved tilbakeføring lastes 0.5.1 og den forrige profilen under samme slug.
+
+## 0.5.3 · Svar med detaljbokser
+
+Koordinatene fra detaljkontrollen konverteres til ordinære flyttall før
+JSON-koding. Uendrede vekter, terskler, tidsvalg og kildegrenser.
+Ved tilbakeføring til 0.5.2 utelates focus fra den private profilen
+for å unngå den kjente feilen ved svar med gjenfunne bokser.

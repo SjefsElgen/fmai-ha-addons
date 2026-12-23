@@ -47,6 +47,7 @@ def reconcile(rough,fine,iou):
     if any(iou(pos,z)<.35 or q[3]>=.1 or q[3-label]>.25 or q[3-label]>q[label]
            for z,q in rough):
         return None
+    pos=[float(value) for value in pos]
     return dict(bird=[pos] if label==1 else [],squirrel=[pos] if label==2 else [])
 
 

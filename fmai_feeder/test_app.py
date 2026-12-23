@@ -565,3 +565,16 @@ class FloorAndTime(unittest.TestCase):
         for values in ([0,0,4,15,2],[0,0,4,6,22],[0,0,4,4,4]):
             self.assertFalse(edges(trace(values)))
         self.assertFalse(edges(trace([0,0,4,15,22],300)))
+
+    def test_recovered_box_serializes_through_real_model_output_type(self):
+        import json
+        import numpy as np
+        from focus import reconcile
+        from detect import overlap
+        from packing import Tile
+        tile=Tile(2,(80,40,480,240),(440,798,928,464),True)
+        pos=tile.restore(np.array([220,90,340,180],dtype=np.float32),(2688,1512))
+        pred=reconcile([(pos,np.array([.5,.1,.4,0]))],
+                       [(pos,np.array([.02,0,.98,0]))],overlap)
+        encoded=json.dumps(dict(views=[dict(pred=pred)]),allow_nan=False)
+        self.assertEqual(json.loads(encoded)['views'][0]['pred']['squirrel'],[pos])
