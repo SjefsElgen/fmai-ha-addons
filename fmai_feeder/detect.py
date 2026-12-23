@@ -145,7 +145,7 @@ def run(folder):
         # The optional classifier must not invalidate a successful detection.
         species=dict(error='unavailable',verified=False)
     return dict(views=views,first=first,species=species,abstentions={cameras[i]:v for i,v in reasons.items()},verified=False,exposure_ms=None,model=MODEL_SHA,
-                tensors=len(tiles)+int(recovered is not None),focus=recovered,preview=preview(views,profile),
+                tensors=len(tiles)+int(recovered is not None),focus=recovered,preview=preview(views,profile,{cameras[i]:v for i,v in reasons.items()}),
                 load_ms=round(1000*(ready-begin)),batch_ms=round(1000*(time.monotonic()-ready)),
                 cpu_ms=round(1000*time.process_time()),peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 

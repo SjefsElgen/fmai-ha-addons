@@ -142,15 +142,23 @@ def unpack(tiles,sizes,boxes,scores,classify,overlap,reasons=None,rough=None):
     return answers
 
 
-def preview(views,profile):
+def preview(views,profile,abstentions=None):
     """Single-perch preview only. No evidence of common exposure in the HA JPEG API."""
-    if len(views)!=4 or any(not v['pred'] or v['camera'] not in profile for v in views):
+    if len(views)!=4 or len({v['camera'] for v in views} & profile.keys())!=4:
         return None
     support = {}
+    unanswered = []
     for v in views:
         camera = v['camera']
         w,h = v['dimensions']
         if profile[camera]['size']!=[w,h]:
+            return None
+        if v['pred'] is None:
+            if (abstentions or {}).get(camera)!='class_or_box':
+                return None
+            unanswered.append(camera)
+            continue
+        if set(v['pred'])!={'bird','squirrel'}:
             return None
         for label,boxes in v['pred'].items():
             for x,y,r,b in boxes:
@@ -162,8 +170,13 @@ def preview(views,profile):
                 if camera in entry['cameras'] or entry['label']!=label:
                     return None
                 entry['cameras'].append(camera)
-    return dict(estimate={k:sum(e['label']==k for e in support.values()) for k in ['bird','squirrel']},
-                support=support,verified=False)
+    totals={k:sum(e['label']==k for e in support.values()) for k in ['bird','squirrel']}
+    if unanswered:
+        if not support:
+            return None
+        return dict(estimate={k:v or None for k,v in totals.items()},partial=True,
+                    unanswered=unanswered,support=support,verified=False)
+    return dict(estimate=totals,support=support,verified=False)
 
 
 def validate_profile(profile):

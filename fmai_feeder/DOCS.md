@@ -251,3 +251,5 @@ Koordinatene fra detaljkontrollen konverteres til ordinære flyttall før
 JSON-koding. Uendrede vekter, terskler, tidsvalg og kildegrenser.
 Ved tilbakeføring til 0.5.2 utelates focus fra den private profilen
 for å unngå den kjente feilen ved svar med gjenfunne bokser.
+
+0.5.4 reports observed animals even if another HD view abstains on class or box. Requires four distinct views and unambiguous perch support. Missing classes remain unknown for partial estimates. No change to capture or storage. Roll back with the recorded 0.5.3 package and reload the private profile and models. No migration.

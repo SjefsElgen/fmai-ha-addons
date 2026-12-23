@@ -66,6 +66,27 @@ class Safety(unittest.TestCase):
         self.assertEqual(self.app.post('/run',{'images_sha256':'bad'})['error'],'changed_group')
         self.assertTrue((self.folder/'images').exists())
 
+    def test_partial_squirrel(self):
+        from packing import preview
+        profile={f'K{i}':dict(size=[1280,720],cells=[['a',0,0,1280,720]]) for i in range(1,5)}
+        for seen,other in [(0,2),(2,0)]:
+            views=[dict(camera=k,dimensions=v['size'],pred=dict(bird=[],squirrel=[])) for k,v in profile.items()]
+            views[other]['pred']=None
+            reasons={views[other]['camera']:'class_or_box'}
+            self.assertIsNone(preview(views,profile,reasons))
+            views[seen]['pred']['squirrel']=[[.1,.1,.2,.2]]
+            self.assertIsNone(preview(views,profile))
+            result=preview(views,profile,reasons)
+            self.assertEqual(result['estimate'],dict(bird=None,squirrel=1))
+            self.assertEqual(result['unanswered'],list(reasons))
+            self.assertTrue(result['partial'])
+            self.assertFalse(result['verified'])
+            self.assertIsNone(preview(views[:-1],profile,reasons))
+            views[3]['pred']['squirrel']=[[.2,.2,.4,.4]]
+            self.assertEqual(preview(views,profile,reasons)['estimate']['squirrel'],1)
+            views[3]['pred']=dict(bird=[[.2,.2,.4,.4]],squirrel=[])
+            self.assertIsNone(preview(views,profile,reasons))
+
     def test_preview(self):
         from packing import preview,validate_profile
         profile={f'K{i}':dict(size=[1280,720],cells=[['a',0,0,640,720],['b',640,0,1280,720]]) for i in range(1,5)}

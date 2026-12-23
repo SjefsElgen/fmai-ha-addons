@@ -64,7 +64,11 @@ async function show(action){
   el('msg').textContent=(out.error||out.capture?.error)?'Prøven stoppet. Se målingene nedenfor.':out.views?
    out.views.map(v=>v.camera+' · '+(v.pred?v.pred.bird.length+' fugl, '+v.pred.squirrel.length+' ekorn':'usikker')).join(' / '):
    (r.ready.includes('model')?'Modellen er klar.':'Modell mangler.');
-  if(out.preview)el('msg').textContent+=' · Anslag fra sitteplassene: '+out.preview.estimate.bird+' fugl, '+out.preview.estimate.squirrel+' ekorn. Ubekreftet tidspunkt.';
+  if(out.preview?.partial){
+    const {bird,squirrel}=out.preview.estimate;
+    const seen=[bird&&bird+' fugl',squirrel&&squirrel+' ekorn'].filter(Boolean);
+    el('msg').textContent+=' · Observert: '+seen.join(', ')+'. Usikker vinkel: '+out.preview.unanswered.join(', ')+'. Totaltall og tidspunkt ubekreftet.';
+  }else if(out.preview)el('msg').textContent+=' · Anslag fra sitteplassene: '+out.preview.estimate.bird+' fugl, '+out.preview.estimate.squirrel+' ekorn. Ubekreftet tidspunkt.';
   const labels={BLUE_TIT:'blåmeis',GREAT_TIT:'kjøttmeis',ROBIN:'rødstrupe',NUTHATCH:'spettmeis',TREE_SPARROW:'pilfink',HOUSE_SPARROW:'gråspurv',BLACKBIRD:'svarttrost',GREENFINCH:'grønnfink',GREAT_SPOTTED_WOODPECKER:'flaggspett'};
   if(out.species) el('msg').textContent+=' · Artsforslag '+(labels[out.species.code]||'ukjent')+' ('+(out.species.camera||'–')+').';
   if(action)el('images').value=el('model').value='';
