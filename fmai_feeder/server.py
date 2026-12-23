@@ -67,6 +67,7 @@ def execute(folder, notify=None, *, quick=False):
 class App:
     def __init__(self,folder):
         self.folder = folder
+        self.visit = None
         self.report = None
         self.review = {}
         self.last = -1000
@@ -96,7 +97,33 @@ class App:
         self.last = self.updated = now
         return True
 
+    def keep_visit(self, report, thumbs, control):
+        # Independent of one-time diagnostics. Retain one complete, read-only
+        # group. Never combine a previous estimate with newer frames.
+        if (report.get('error') or report['capture'].get('error') or
+                len(thumbs)!=4 or len(report.get('views',[]))!=4 or
+                {v['camera'] for v in report['views']}!=set(thumbs) or
+                any(not data or len(data)>300000 for data in thumbs.values())):
+            return
+        if self.visit and control and not self.visit['control']:
+            return
+        self.visit=dict(id=secrets.token_hex(16),control=control,
+            profile=hashlib.sha256((self.folder/'profile').read_bytes()).hexdigest(),
+            report=report,images=dict(thumbs),until=time.monotonic()+86400)
+
+    def read_visit(self, key=None):
+        self.cleanup()
+        v=self.visit
+        if not v or (key is not None and not secrets.compare_digest(key,v['id'])):
+            return dict(visit=None)
+        out={k:v[k] for k in ('id','control','profile','report')}
+        if key is not None:
+            out['images']={k:base64.b64encode(data).decode() for k,data in v['images'].items()}
+        return dict(visit=out)
+
     def cleanup(self):
+        if self.visit and time.monotonic()>=self.visit['until']:
+            self.visit=None
         if time.monotonic() >= self.review.get("until", 0):
             self.review = {}
         if time.monotonic()>=self.expiry:
@@ -107,7 +134,7 @@ class App:
     def info(self):
         path=self.folder/'profile'
         cameras=sorted(json.loads(path.read_bytes())) if path.is_file() else []
-        return dict(cameras=cameras,version='0.5.6',machine=platform.machine(),available_kib=available(),
+        return dict(cameras=cameras,version='0.5.7',machine=platform.machine(),available_kib=available(),
                     cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
@@ -137,6 +164,12 @@ class App:
             if available() < 950*1024:
                 return dict(error='low_memory')
             received = capture.clock()
+            share=body.get('share_visit',False)
+            if 'share_visit' in body:
+                if (share is not True or body.get('control') is not True or body.get('clip') is not True
+                        or 'ordered_ms' not in body or body.get('illumination')):
+                    raise ValueError('visit')
+                body={k:v for k,v in body.items() if k!='share_visit'}
             review_key = None
             if 'review_key' in body:
                 review_key = body['review_key']
@@ -209,7 +242,9 @@ class App:
                     time.sleep(max(0, min(30, (args[2]+30000-capture.clock())/1000)))
                     if available() < 950*1024:
                         return dict(error='low_memory')
-                evidence = capture.collect(self.folder, *args)
+                # Ask for thumbnails only after admission. Do not change the
+                # automatic capture parameters or give it a manual review key.
+                evidence = capture.collect(self.folder, *args[:-1], bool(album) or args[-1])
                 if not args[-1]:
                     evidence['admission_delay_ms'] = received-args[2]
                 thumbs = evidence.pop('thumbnails', {})
@@ -232,7 +267,9 @@ class App:
                 self.report = dict(result, **{'capture':evidence, 'verified':False,
                     'capture_ms':elapsed, 'total_ms':round(1000*(time.monotonic()-self.last))})
                 self.expiry = time.monotonic()+900
-                if thumbs:
+                if album or share:
+                    self.keep_visit(self.report,thumbs,share)
+                if thumbs and not album:
                     self.review = dict(key=review_key or secrets.token_hex(16), images=thumbs, until=time.monotonic()+180)
                     return dict(self.report, review_key=self.review['key'])
                 return self.report
@@ -259,6 +296,7 @@ class App:
             finally:
                 (self.folder/'images').unlink(missing_ok=True)
         if path=='/clear':
+            self.visit=None
             self.review = {}
             self.expiry=0
             self.cleanup()
@@ -294,6 +332,8 @@ class App:
                 validate_profile(profile)
                 if any('entry' in v or 'entity' in v for v in profile.values()):
                     capture.inventory(profile)
+            if name=='profile':
+                self.visit=None
             staging.replace(target)
         return dict(received=offset+len(chunk),ready=target.exists())
 
@@ -320,6 +360,9 @@ class Handler(BaseHTTPRequestHandler):
         self.server.app.cleanup()
         if self.path=='/':
             return self.answer(Path('index.html').read_bytes(),200,'text/html; charset=utf-8')
+        visit=re.fullmatch(r'/visit(?:/([a-f0-9]{32}))?',self.path)
+        if visit:
+            return self.answer(self.server.app.read_visit(visit[1]))
         if self.path=='/status':
             return self.answer(self.server.app.info())
         self.answer({},404)

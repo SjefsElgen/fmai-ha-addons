@@ -677,3 +677,33 @@ class AlbumVisit(unittest.TestCase):
                         preds,lambda a:(boxes,scores),overlap)
         self.assertEqual(r['added'],1)
         self.assertEqual(preds[0]['bird'][1][3],1)
+
+class VisitDisplay(unittest.TestCase):
+    def test_private_read_only_and_expiring(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/'profile').write_bytes(b'{}')
+            app=App(root)
+            thumbs={f'K{i}':b'jpeg' for i in range(1,5)}
+            report=dict(capture={},views=[dict(camera=k) for k in thumbs])
+            app.keep_visit(report,thumbs,True)
+            first=app.read_visit()['visit']
+            self.assertNotIn('images',first)
+            self.assertTrue(first['control'])
+            self.assertNotIn('visit',app.info())
+            self.assertEqual(len(app.read_visit(first['id'])['visit']['images']),4)
+            app.keep_visit(report,thumbs,False)
+            self.assertIsNone(app.read_visit(first['id'])['visit'])
+            app.keep_visit(report,thumbs,True)
+            self.assertFalse(app.read_visit()['visit']['control'])
+            with patch('time.monotonic',return_value=app.visit['until']):
+                self.assertIsNone(app.read_visit()['visit'])
+            app.keep_visit(report,thumbs,False)
+            app.post('/clear',{})
+            self.assertIsNone(app.read_visit()['visit'])
+
+    def test_incomplete_not_retained(self):
+        with tempfile.TemporaryDirectory() as d:
+            app=App(Path(d))
+            app.keep_visit({'capture':{'error':'incomplete'}},{},False)
+            self.assertIsNone(app.read_visit()['visit'])

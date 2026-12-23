@@ -279,3 +279,18 @@ A timeout is not permission to retry. Exposure is unverified. These
 estimates never overwrite official counts. No polling, subscriptions or
 new credentials. Reinstall 0.5.5 with its previous profile and both
 pinned models to roll back. As before, restart clears all private inputs.
+
+## 0.5.7 · Latest album visit in FMAI
+
+GET /visit returns metadata only for the last completed album group.
+GET /visit/<id> adds the four matching JPEG thumbnails for that exact
+group. Both routes require authenticated Ingress and never trigger
+image collection or analysis. A replacement invalidates the prior id.
+The app keeps one group in memory for up to 24 hours. Clear, profile
+replacement and restart discard it. Existing private controls are
+excluded by default. A historical control may explicitly request
+share_visit=true with control, clip and ordered_ms. It remains marked
+as historical and cannot overwrite a retained automatic visit.
+No manual review key is included. Existing review expiry is unchanged.
+Reinstall 0.5.6 with the same private profile and model digests for
+rollback. No stored history or settings migration.
