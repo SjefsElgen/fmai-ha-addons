@@ -236,6 +236,26 @@ class Capture(unittest.TestCase):
                     self.app.post('/review',dict(key='a'*32,camera='K2'))
             collect.assert_called_once()
 
+    def test_ordered_two_steps_one_capture(self):
+        key='d'*32
+        control=dict(control=True,clip=True,review_key=key,origin='K3')
+        early=[]
+        first=dict(camera='K3',verified=False,state='uncertain',pred=None)
+        def run(root,announce):
+            self.assertEqual((root/'origin').read_text(),'K3')
+            announce(first)
+            return dict(first=first,verified=False)
+        with patch('capture.collect',return_value={}) as collect, patch('server.execute',side_effect=run):
+            for bad in [control|dict(origin='K9'),control|dict(clip=False),control|dict(origin=None)]:
+                with self.assertRaises(ValueError):
+                    self.app.post('/capture',bad)
+            reply=self.app.post('/capture',control,early.append)
+            self.assertEqual(early[0]['first'],reply['first'])
+            self.assertEqual(self.app.info()['result'],reply)
+            self.assertFalse((self.folder/'origin').exists())
+            self.assertEqual(self.app.post('/capture',control)['error'],'cooldown')
+            collect.assert_called_once()
+
     def test_control_review_once(self):
         with patch('capture.collect',return_value=dict(thumbnails={'K1':b'jpeg'})), \
                 patch('server.execute',return_value=dict(verified=False)) as run:
@@ -441,3 +461,28 @@ class Alignment(unittest.TestCase):
                     np.array([[[0,1,0,0]]]),classify,overlap,reasons)
         self.assertEqual(reasons,{0:'clipped_detail'})
         self.assertEqual(pred,[None,dict(bird=[],squirrel=[])])
+
+class Species(unittest.TestCase):
+    def test_unknown_and_competing_labels(self):
+        import numpy as np
+        from species import rank
+        logits=np.zeros(707)
+        self.assertIsNone(rank(logits)[0])
+        logits[221]=12
+        self.assertEqual(rank(logits)[0],'BLUE_TIT')
+        logits[304]=12
+        self.assertIsNone(rank(logits)[0])
+        logits[638]=18
+        self.assertIsNone(rank(logits)[0])
+        logits[638]=np.nan
+        with self.assertRaises(ValueError):
+            rank(logits)
+
+    def test_one_interior_bird_only(self):
+        from species import candidate
+        v=dict(dimensions=[1920,1080],pred=dict(bird=[],squirrel=[[.1,.1,.7,.8]]))
+        self.assertIsNone(candidate([v]))
+        v['pred']['bird']=[[0,0,.8,.8],[.1,.1,.11,.12]]
+        self.assertIsNone(candidate([v]))
+        v['pred']['bird'].append([.3,.3,.5,.6])
+        self.assertEqual(candidate([v]),(0,[.3,.3,.5,.6]))

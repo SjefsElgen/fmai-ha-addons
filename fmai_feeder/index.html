@@ -3,16 +3,18 @@
 <title>FMAI Fugleteller</title>
 <style>body{font:17px/1.5 system-ui;background:#132523;color:#edf7f3;max-width:42rem;margin:auto;padding:1rem}label,button,input{display:block;margin:.7rem 0;max-width:100%}button{padding:.8rem 1rem;border:0;border-radius:.6rem;font:inherit;background:#a9e8ca;color:#132523}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#bbe2cd}</style>
 <small>FMAI · LOKAL KONTROLL</small><h1>Fugleteller</h1>
-<p>Velg en godkjent modell og en bilde-ZIP fra Fugleopptak. Bildene slettes etter kjøring. Du kan kjøre én prøve hvert tredje minutt.</p>
-<label>Modell hvis den mangler<input type=file id=model accept=".onnx"></label>
+<p>Start med ett kamera og få en foreløpig vurdering før alle fire vinklene er ferdige. Du kan kjøre én kontroll hvert tredje minutt.</p>
+<details><summary>Kontroll med egne filer</summary><label>Modell hvis den mangler<input type=file id=model accept=".onnx"></label>
 <label>Bilder<input type=file id=images accept=".zip"></label>
-<label><input type=checkbox id=clip> Velg bilde fra kort video (tidskontroll)</label><button id=capture>Hent og tell fra fire kameraer</button><small>Én lokal kontroll fra 30 sekunder tilbake med konfigurert profil og modell.</small><button id=run>Kjør på Green</button><button id=clear>Fjern lokale data</button>
-<p id=msg role=status></p><p>Overlappende sitteplasser samordnes bare med en lokal kamerakalibrering. Eksponeringstidene er ukjente. Ingen resultater sendes til produksjon.</p>
+<button id=run>Kjør på Green</button></details>
+<label>Første vinkel <select id=origin></select></label>
+<label><input type=checkbox id=clip checked> Bruk korte opptak og vis første vurdering</label><button id=capture>Hent og tell fra fire kameraer</button><small>Én lokal kontroll fra 30 sekunder tilbake med konfigurert profil og modell.</small><button id=clear>Fjern lokale data</button>
+<p id=quick role=status></p><p id=msg role=status></p><p>Overlappende sitteplasser samordnes bare med en lokal kamerakalibrering. Eksponeringstidene er ukjente. Ingen resultater sendes til produksjon.</p>
 <details><summary>Målinger og bokser</summary><pre></pre></details>
 <script>
 const el=id=>document.getElementById(id);
 async function api(path,obj){
- const r=await fetch('./'+path,obj?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}:{});
+ const r=await fetch('./'+path,obj?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}:{cache:"no-store"});
  if(!r.ok)throw Error('Kontroller filtype, størrelse og modellversjon.');
  return r.json();
 }
@@ -31,10 +33,21 @@ async function show(action){
  el('run').disabled=el('capture').disabled=el('clear').disabled=true;
  try{
   let r=await api('status');
+  el('quick').textContent='';
+  if(!action)for(const name of r.cameras||[]) el('origin').add(new Option(name,name));
   if(action==='clear')r=await api('clear',{});
   if(action==='capture'){
    el('msg').textContent='Henter fire bilder og analyserer på Green …';
-   r=await api('capture',{control:true,clip:el("clip").checked});
+   const clip=el('clip').checked,origin=el('origin').value;
+   const key=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+   r=await api('capture',{control:true,clip,...(clip&&origin?{origin,review_key:key}:{})});
+   if(r.first&&!r.views){
+    const p=r.first.pred,at=r.ordered_ms;
+    el('quick').textContent='Foreløpig på '+r.first.camera+' · '+(p?p.bird.length+' fugl, '+p.squirrel.length+' ekorn':'usikker');
+    el('msg').textContent='Kontrollerer de andre vinklene …';
+    r=await api('status');
+    if(r.result?.capture?.ordered_ms!==at)throw Error('Ingen ferdig kontroll for dette tidspunktet.');
+   }
    delete r.review_key;
   }
   if(action==='run'){
@@ -52,6 +65,8 @@ async function show(action){
    out.views.map(v=>v.camera+' · '+(v.pred?v.pred.bird.length+' fugl, '+v.pred.squirrel.length+' ekorn':'usikker')).join(' / '):
    (r.ready.includes('model')?'Modellen er klar.':'Modell mangler.');
   if(out.preview)el('msg').textContent+=' · Anslag fra sitteplassene: '+out.preview.estimate.bird+' fugl, '+out.preview.estimate.squirrel+' ekorn. Ubekreftet tidspunkt.';
+  const labels={BLUE_TIT:'blåmeis',GREAT_TIT:'kjøttmeis',ROBIN:'rødstrupe',NUTHATCH:'spettmeis',TREE_SPARROW:'pilfink',HOUSE_SPARROW:'gråspurv',BLACKBIRD:'svarttrost',GREENFINCH:'grønnfink',GREAT_SPOTTED_WOODPECKER:'flaggspett'};
+  if(out.species) el('msg').textContent+=' · Artsforslag '+(labels[out.species.code]||'ukjent')+' ('+(out.species.camera||'–')+').';
   if(action)el('images').value=el('model').value='';
  }catch(e){el('msg').textContent=e.message}finally{el('run').disabled=el('capture').disabled=el('clear').disabled=false}
 }

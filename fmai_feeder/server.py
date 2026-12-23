@@ -15,9 +15,10 @@ from tempfile import TemporaryDirectory
 import time
 
 from detect import MODEL_SHA
+from species import SPECIES_SHA
 from packing import validate_profile
 
-LIMITS = {'model':37428908,'images':20500000,'profile':32768}
+LIMITS = {'model':37428908,'images':20500000,'profile':32768,'species':21950811}
 INGRESS = '172.30.32.2'
 
 
@@ -33,7 +34,7 @@ def swapped():
                if s.startswith(('pswpin ','pswpout ')))
 
 
-def execute(folder):
+def execute(folder, notify=None):
     start,free,swap = time.monotonic(),available(),swapped()
     if free < 950*1024:
         return dict(error='low_memory',available_kib=free)
@@ -47,6 +48,9 @@ def execute(folder):
                     data,_ = p.communicate(timeout=.1)
                     break
                 except subprocess.TimeoutExpired:
+                    if notify and (folder/'first').is_file():
+                        notify(json.loads((folder/'first').read_bytes()))
+                        notify=None
                     low = min(low,available())
                     if low<320*1024 or swapped()!=swap or time.monotonic()-start>45:
                         return dict(error='capacity_guard',lowest_kib=low)
@@ -95,18 +99,20 @@ class App:
         if time.monotonic() >= self.review.get("until", 0):
             self.review = {}
         if time.monotonic()>=self.expiry:
-            for name in ('images','model.part','images.part','profile.part'):
+            for name in ('images','model.part','species.part','images.part','profile.part'):
                 (self.folder/name).unlink(missing_ok=True)
             self.report = None
 
     def info(self):
-        return dict(version='0.4.9',machine=platform.machine(),available_kib=available(),
+        path=self.folder/'profile'
+        cameras=sorted(json.loads(path.read_bytes())) if path.is_file() else []
+        return dict(cameras=cameras,version='0.5.0',machine=platform.machine(),available_kib=available(),
                     cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
                     result=self.report)
 
-    def post(self,path,body):
+    def post(self,path,body,notify=None):
         if path=='/review':
             key = body.get('key')
             if (not self.review or time.monotonic() >= self.review['until']
@@ -125,7 +131,7 @@ class App:
             if self.last_event is None and time.monotonic()-self.last < 180:
                 return dict(error='cooldown')
             state = self.info()
-            if set(state['ready']) != {'profile', 'model'} or any(state['offsets'].values()):
+            if set(state['ready']) - {'species'} != {'profile', 'model'} or any(state['offsets'].values()):
                 return dict(error='not_ready')
             if available() < 950*1024:
                 return dict(error='low_memory')
@@ -137,7 +143,15 @@ class App:
                         or type(review_key) is not str or not re.fullmatch('[a-f0-9]{32}',review_key)):
                     raise ValueError()
                 body = {k:v for k,v in body.items() if k!='review_key'}
+            origin=body.get('origin')
+            if 'origin' in body:
+                if type(origin) is not str:
+                    raise ValueError()
+                body={k:v for k,v in body.items() if k!='origin'}
             args = capture.admit(self.folder, body, received)
+            if origin is not None and (origin not in args[0] or not args[1].get('clip')
+                    or args[1].get('illumination') or (args[-1] and not review_key)):
+                raise ValueError()
             if not self.reserve(args):
                 return dict(error='cooldown')
             self.review = {}
@@ -154,7 +168,17 @@ class App:
                     evidence['admission_delay_ms'] = received-args[2]
                 thumbs = evidence.pop('thumbnails', {})
                 elapsed = round(1000*(time.monotonic()-self.last))
-                result = {} if 'error' in evidence or args[1].get('illumination') else execute(self.folder)
+                if 'error' in evidence or args[1].get('illumination'):
+                    result={}
+                elif origin:
+                    (self.folder/'origin').write_text(origin)
+                    def early(first):
+                        if notify:
+                            notify(dict(ordered_ms=args[2],first=first,verified=False,
+                                        elapsed_ms=round(1000*(time.monotonic()-self.last))))
+                    result=execute(self.folder,early)
+                else:
+                    result=execute(self.folder)
                 self.report = dict(result, **{'capture':evidence, 'verified':False,
                     'capture_ms':elapsed, 'total_ms':round(1000*(time.monotonic()-self.last))})
                 self.expiry = time.monotonic()+900
@@ -163,7 +187,8 @@ class App:
                     return dict(self.report, review_key=self.review['key'])
                 return self.report
             finally:
-                (self.folder/'images').unlink(missing_ok=True)
+                for file in ('images','origin','first','first.tmp'):
+                    (self.folder/file).unlink(missing_ok=True)
         if path=='/run':
             if time.monotonic()-self.last<180:
                 return dict(error='cooldown')
@@ -187,6 +212,7 @@ class App:
             self.review = {}
             self.expiry=0
             self.cleanup()
+            (self.folder/'species').unlink(missing_ok=True)
             (self.folder/'model').unlink(missing_ok=True)
             (self.folder/'profile').unlink(missing_ok=True)
             return self.info()
@@ -210,7 +236,7 @@ class App:
         if body.get('final') is True:
             with staging.open('rb') as stream:
                 digest=hashlib.file_digest(stream,'sha256').hexdigest()
-            if digest!=body.get('sha256') or (name=='model' and digest!=MODEL_SHA):
+            if digest!=body.get('sha256') or (name=='model' and digest!=MODEL_SHA) or (name=='species' and digest!=SPECIES_SHA):
                 staging.unlink()
                 raise ValueError()
             if name=="profile":
@@ -251,6 +277,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.client_address[0]!=INGRESS or self.headers.get_content_type()!='application/json':
             return self.answer({},403)
+        sent=False
+        def early(first):
+            nonlocal sent
+            sent=True
+            try:
+                self.answer(first,202)
+                self.wfile.flush()
+            except OSError:
+                pass  # Complete the original job even after a lost acknowledgement.
         try:
             length=int(self.headers['Content-Length'])
             if not 0<length<=3000000:
@@ -259,10 +294,13 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body,dict):
                 raise ValueError()
             self.server.app.cleanup()
-            result=self.server.app.post(self.path,body)
+            result=self.server.app.post(self.path,body,early)
         except (TypeError,KeyError,ValueError,OSError):
-            return self.answer(dict(error='invalid_request'),400)
-        self.answer(result)
+            if not sent:
+                self.answer(dict(error='invalid_request'),400)
+            return
+        if not sent:
+            self.answer(result)
 
 
 if __name__=='__main__':

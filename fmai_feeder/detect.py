@@ -72,6 +72,18 @@ def classify(boxes, scores, region):
     return result
 
 
+def infer(engine,batch):
+    import numpy as np
+    boxes,scores = engine.run(['boxes','scores'],{'images':batch})
+    if (scores.shape!=boxes.shape or scores.shape!=(len(batch),64,4)
+            or not np.isfinite(scores).all() or not np.isfinite(boxes).all()
+            or not np.allclose(scores.sum(-1),1,rtol=0,atol=.001)
+            or np.any((scores<0)|(scores>1)) or np.any((boxes<0)|(boxes>1))
+            or np.any(boxes[:,:,:2]>boxes[:,:,2:])):
+        raise ValueError('model output')
+    return boxes,scores
+
+
 def run(folder):
     os.nice(10)
     begin = time.monotonic()
@@ -94,17 +106,37 @@ def run(folder):
     path = folder/'profile'
     profile = json.loads(path.read_bytes()) if path.exists() else {}
     batch,tiles,sizes = pack(cameras,frames,profile)
-    boxes,scores = engine.run(['boxes','scores'],{'images':batch})
-    if (scores.shape!=boxes.shape or scores.shape!=(len(tiles),64,4)
-            or not np.isfinite(scores).all() or not np.isfinite(boxes).all()
-            or not np.allclose(scores.sum(-1),1,rtol=0,atol=.001)
-            or np.any((scores<0)|(scores>1)) or np.any((boxes<0)|(boxes>1))
-            or np.any(boxes[:,:,:2]>boxes[:,:,2:])):
-        raise ValueError('model output')
+    first=None
+    if (folder/'origin').is_file():
+        origin=(folder/'origin').read_text()
+        i=cameras.index(origin)
+        index=next(j for j,parts in enumerate(tiles) if any(t.view==i for t in parts))
+        b1,s1=infer(engine,batch[index:index+1])
+        pred=unpack([tiles[index]],sizes,b1,s1,classify,overlap)[i]
+        first=dict(camera=origin,pred=pred,verified=False,
+                   state='uncertain' if pred is None else 'positive' if any(pred.values()) else 'empty_view',
+                   elapsed_ms=round(1000*(time.monotonic()-begin)))
+        (folder/'first.tmp').write_text(json.dumps(first,allow_nan=False))
+        (folder/'first.tmp').replace(folder/'first')
+        remaining=[j for j in range(len(tiles)) if j!=index]
+        boxes=np.empty((len(tiles),64,4),dtype=b1.dtype)
+        scores=np.empty_like(boxes)
+        boxes[index],scores[index]=b1[0],s1[0]
+        if remaining:
+            boxes[remaining],scores[remaining]=infer(engine,batch[remaining])
+    else:
+        boxes,scores=infer(engine,batch)
+    del engine,batch
     reasons = {}
     preds = unpack(tiles,sizes,boxes,scores,classify,overlap,reasons)
     views = [dict(camera=name,dimensions=sizes[i],pred=preds[i]) for i,name in enumerate(cameras)]
-    return dict(views=views,abstentions={cameras[i]:v for i,v in reasons.items()},verified=False,exposure_ms=None,model=MODEL_SHA,
+    from species import suggest
+    try:
+        species=suggest(folder/'species',frames,views,opts)
+    except Exception:
+        # The optional classifier must not invalidate a successful detection.
+        species=dict(error='unavailable',verified=False)
+    return dict(views=views,first=first,species=species,abstentions={cameras[i]:v for i,v in reasons.items()},verified=False,exposure_ms=None,model=MODEL_SHA,
                 tensors=len(tiles),preview=preview(views,profile),
                 load_ms=round(1000*(ready-begin)),batch_ms=round(1000*(time.monotonic()-ready)),
                 cpu_ms=round(1000*time.process_time()),peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)

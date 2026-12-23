@@ -165,3 +165,42 @@ minnet i høyst 180 sekunder og fjernes etter siste del. Ingen ny
 bestilling for å hente dem. Feltet abstentions gir første årsak
 per ubesvart kamera, uten nye modellkall eller endret terskel.
 Ved tilbakeføring til 0.4.8 utelates review_key ved bestilling.
+
+## Todelt vurdering og lokalt artsforslag i 0.5.0
+
+En videobestilling kan angi origin som en K-ID i den låste profilen.
+Ved manuell kontroll må review_key da være satt. Ved hendelser setter
+avsenderen origin fra en tildelt kilde. Én bestilling henter de fire
+opptakene og velger bilder før første vurdering. Modellinngangen med
+første vinkel behandles først. Øvrige modellinnganger kjøres i én
+samlet operasjon med samme sesjon. Ingen gjentakelse eller endret
+tildeling. Et tomt enkeltbilde stopper aldri resten av gruppen.
+
+HTTP 202 har first, ordered_ms, elapsed_ms og verified=false. Én GET
+/status i samme sesjon venter bak pågående behandling i den serielle
+serveren. Sjekk alltid tidspunktet mot result.capture.ordered_ms.
+Første resultat finnes også i sluttsvaret. Ingen automatisk ny bestilling.
+Vanlig POST uten origin returnerer som før det ferdige resultatet.
+
+Valgfri fil species lastes opp via samme private mekanisme som model.
+Kilden er [Birder RegNet Y 1.6G EU Common](https://huggingface.co/birder-project/regnet_y_1_6g_eu-common/tree/6c8e4b2a138e2e9a5ebfcac04a38a720ae77fec0),
+Apache-2.0. Last ned regnet_y_1_6g_eu-common.pt fra denne revisjonen.
+Kjør fra repoets rot med Python 3.12, torch 2.16.0+cpu,
+torchvision 0.29.2+cpu, numpy 2.5.5 og onnx 1.24.0.
+
+```sh
+python scripts/export_species.py regnet_y_1_6g_eu-common.pt species
+```
+
+Eksporten bruker standard RegNet med de låste vektene, ONNX og
+halvpresisjon for lagring av store konstanter. Begge filene er
+kontrollert med SHA-256. Vekter distribueres ikke i kildepakken.
+Én innvendig fugleboks på minst 64 piksler per side kan få ett
+artsforslag. Konkurranse mot alle 707 klasser, ni tillatte koder,
+ukjent ved lav skår eller liten margin. Skår er ikke kalibrert
+sikkerhet. Arten teller aldri som et ekstra dyr eller verifisert
+artsfunn. Ingen forespørsel til en ekstern modell.
+
+Ved tilbakeføring til 0.4.9 utelates origin og species. Samme profil
+og felles detektor kan gjenbrukes. Etter oppstart må runtimefiler
+lastes inn igjen. Ingen varig journal eller automatisk HA-trigger.
