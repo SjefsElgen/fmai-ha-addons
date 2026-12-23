@@ -10,7 +10,7 @@ Krever minst 950 MiB ledig ved start. Vakten kontrollerer tilgjengelig minne, sy
 
 Bruk Git og Python 3.12. Fra roten av den gjennomgåtte GitHub-revisjonen kjøres
 `python3 scripts/package_app.py fmai_feeder --ref HEAD --out /tmp`.
-Kontroller arkiv og provenance.json. Bygg med `docker build -t fmai-feeder:0.4.1 fmai_feeder`
+Kontroller arkiv og provenance.json. Bygg med `docker build -t fmai-feeder:0.4.2 fmai_feeder`
 på ARM64 eller AMD64. Supervisor bygger for målarkitekturen. Basebildet er låst til en flerplattformdigest og Python-hjul til SHA-256. Test uten modell med `cd fmai_feeder && python3 -B -m unittest`. Ved første installasjon er tilbakeføring å stoppe og fjerne bare denne appen. Den deler ingen volum med journal eller andre apper.
 
 ## Ingress API
@@ -63,3 +63,15 @@ avvises forsøket uten kamerakall. Fjerde detaljutsnitt er valgfritt og
 bruker en ledig del av samme modellinngang. Sett tilbake forrige profil
 for å deaktivere begge funksjonene. For tilbakeføring av kode brukes
 0.4.0-kilden under nytt versjonsnummer. Ingen journal må migreres.
+
+## Måling av lysoverganger i 0.4.2
+
+For manuell kontroll av et eksisterende opptak brukes POST /capture med
+`{"control":true,"illumination":true,"ordered_ms":T}` der T er UTC-tid i
+millisekunder, fra 30 sekunder til ett døgn tilbake. Én tresekunders
+eksport per kamera fra T−2 s til T+1 s, med de vanlige grensene for
+størrelse, prosessor, minne og pause. Hver rad i luma inneholder tid i
+millisekunder i forhold til videosporets slutt og gjennomsnittlig
+gråtoneverdi i fire indre kvadranter. Ingen lydanalyse, modellkjøring,
+JPEG-retur eller nye triggere. Tallene beviser ikke eksponeringstid.
+Fjern denne funksjonen ved å bygge 0.4.1-kilden med nytt versjonsnummer.

@@ -223,6 +223,28 @@ class Capture(unittest.TestCase):
             with self.assertRaises(ValueError):
                 capture.admit(self.folder,dict(control=True,ordered_ms=bad),100999)
 
+    def test_illumination_is_manual_and_never_runs_the_model(self):
+        import capture
+        body=dict(control=True,illumination=True,ordered_ms=50000)
+        with self.assertRaises(ValueError):
+            capture.admit(self.folder,self.claim | {'illumination':True},10005)
+        with self.assertRaises(ValueError):
+            capture.admit(self.folder,body,51000)
+        def frame(entry,camera,stamp,cap,deadline):
+            return dict(data=b'video',sha256=hashlib.sha256(camera.encode()).hexdigest())
+        times=[dict(luma=[[-2500,10,10,10,10]]) for _ in range(4)]
+        with patch('capture.clock',return_value=85000), patch('capture.get_frame',side_effect=frame) as get, \
+                patch('capture.decode_group',return_value=dict(times=times)),patch('server.execute') as run:
+            r=self.app.post('/capture',body)
+            self.assertTrue(r['capture']['illumination'])
+            self.assertFalse(r['verified'])
+            self.assertNotIn('review_key',r)
+            self.assertEqual(get.call_count,4)
+            self.assertEqual(set(c.args[2] for c in get.call_args_list),
+                             {('1970-01-01T00:00:48.000Z','1970-01-01T00:00:51.000Z')})
+            run.assert_not_called()
+            self.assertEqual(self.app.post('/capture',body)['error'],'cooldown')
+
     def test_clip_opt_in_and_intervals(self):
         import capture
         profile,options,stamp,limits,review=capture.admit(self.folder,dict(control=True,clip=True),101123)

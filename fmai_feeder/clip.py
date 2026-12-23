@@ -8,7 +8,7 @@ import sys
 import time
 
 
-def choose(raw, size, tail_ms):
+def choose(raw, size, tail_ms, illumination=False):
     import av
     with av.open(BytesIO(raw), format='mov', options={'enable_drefs':'0'}) as src:
         if len(src.streams.video) != 1:
@@ -20,12 +20,17 @@ def choose(raw, size, tail_ms):
             raise ValueError('stream metadata')
         tick = stream.time_base * 1000
         duration = stream.duration * tick
-        if not tail_ms < duration <= 12000:
+        if illumination:
+            tail_ms = min(tail_ms,duration)
+        if not 0 < tail_ms <= duration <= 12000:
             raise ValueError('duration')
         stream.thread_count = 1
         target = duration - tail_ms
         src.seek(int(target / tick), stream=stream, backward=True, any_frame=False)
         before = previous = key = None
+        signal = []
+        if illumination and duration < 2900:
+            raise ValueError('short recording')
         for n, frame in enumerate(src.decode(stream)):
             if (n >= 600 or frame.pts is None or [frame.width,frame.height] != size
                     or frame.is_corrupt):
@@ -36,6 +41,16 @@ def choose(raw, size, tail_ms):
             if frame.key_frame:
                 key = pos
             previous = pos
+            if illumination:
+                if pos >= duration-3000:
+                    # Only frame-relative time and four spatial averages leave this process.
+                    y = frame.to_ndarray(format='gray')
+                    h,w = y.shape
+                    means = [round(float(y[r*h//10:(r+4)*h//10:16,
+                                          c*w//10:(c+4)*w//10:16].mean()),2)
+                             for r in (1,5) for c in (1,5)]
+                    signal.append([round(float(pos-duration),3),*means])
+                continue
             if pos < target:
                 before = (pos, frame)
                 continue
@@ -48,6 +63,8 @@ def choose(raw, size, tail_ms):
             return output.getvalue(), dict(pts_ms=round(float(at),3),
                 duration_ms=round(float(duration),3),keyframe=bool(selected.key_frame),
                 residual_ms=round(float(at-target),3),decoded=n+1,exposure_ms=None)
+        if illumination and len(signal)>=12 and signal[0][0]<=-2750 and signal[-1][0]>=-250:
+            return None,dict(luma=signal,duration_ms=round(float(duration),3),exposure_ms=None)
         raise ValueError('missing target')
 
 
@@ -60,8 +77,10 @@ if __name__ == '__main__':
     timings = []
     for i,k in enumerate(sorted(profile)):
         raw = (root/f'{i}.mp4').read_bytes()
-        output, timing = choose(raw, profile[k]['size'], 500)
-        (root/f'{i}.jpg').write_bytes(output)
+        measure = (root/'illumination').exists()
+        output, timing = choose(raw, profile[k]['size'], 3000 if measure else 500, measure)
+        if output is not None:
+            (root/f'{i}.jpg').write_bytes(output)
         timings.append(timing)
     print(json.dumps(dict(times=timings,decode_cpu_ms=round(time.process_time()*1000),
                          decode_peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)))

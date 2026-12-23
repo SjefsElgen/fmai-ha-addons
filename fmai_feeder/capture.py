@@ -98,9 +98,11 @@ def collect(folder, profile, options, stamp_ms, limits, review):
     registry = sources(profile, options)
     stamp = datetime.fromtimestamp(stamp_ms / 1000, timezone.utc).isoformat(
         timespec='milliseconds').replace('+00:00', 'Z')
+    illumination = options.get('illumination',False)
     if options.get('clip'):
+        bounds = (-2000,1000) if illumination else (-500,500)
         stamp = tuple(datetime.fromtimestamp((stamp_ms+d)/1000, timezone.utc).isoformat(
-            timespec='milliseconds').replace('+00:00','Z') for d in (-500,500))
+            timespec='milliseconds').replace('+00:00','Z') for d in bounds)
     deadline = time.monotonic() + (15 if options.get('clip') else 5)
     with ThreadPoolExecutor(max_workers=4) as executor:
         jobs = {k: executor.submit(get_frame, options['entry'], v, stamp, limits[k], deadline)
@@ -118,14 +120,22 @@ def collect(folder, profile, options, stamp_ms, limits, review):
                 (root/'profile').write_text(json.dumps(profile))
                 for i,k in enumerate(registry):
                     (root/f'{i}.mp4').write_bytes(data.pop(k))
+                if illumination:
+                    (root/'illumination').touch()
                 start = time.monotonic()
                 stats = decode_group(root)
                 evidence['decode_ms'] = round(1000*(time.monotonic()-start))
                 timings = stats.pop('times')
                 evidence.update(stats)
                 for i,k in enumerate(registry):
+                    if illumination:
+                        info[k].update(timings[i])
+                        continue
                     data[k] = (root/f'{i}.jpg').read_bytes()
                     info[k].update(timings[i],image_sha256=sha256(data[k]).hexdigest())
+                if illumination:
+                    evidence['illumination'] = True
+                    return evidence
                 offsets = [t['residual_ms'] for t in timings]
                 evidence['selection_spread_ms'] = round(max(offsets)-min(offsets),3)
                 if max(map(abs,offsets))>125 or len({r['image_sha256'] for r in info.values()})!=4:
@@ -167,6 +177,13 @@ def admit(folder, body, now):
     profile = json.loads(raw)
     options = inventory(profile)
     registry = sources(profile, options)
+    if (body.get('control') is True and body.get('illumination') is True and
+            set(body) == {'control','ordered_ms','illumination'}):
+        at = body['ordered_ms']
+        if type(at) is not int or not 30000 <= now-at <= 86400000:
+            raise ValueError('calibration time')
+        options.update(clip=True,illumination=True)
+        return profile,options,at,dict.fromkeys(registry,CAP),True
     if body.get('control') is True and set(body) <= {'control', 'ordered_ms', 'clip'}:
         if type(body.get('clip', False)) is not bool:
             raise ValueError('clip')

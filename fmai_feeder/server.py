@@ -99,7 +99,7 @@ class App:
             self.report = None
 
     def info(self):
-        return dict(version='0.4.1',machine=platform.machine(),available_kib=available(),
+        return dict(version='0.4.2',machine=platform.machine(),available_kib=available(),
                     cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
@@ -140,7 +140,7 @@ class App:
                 evidence = capture.collect(self.folder, *args)
                 thumbs = evidence.pop('thumbnails', {})
                 elapsed = round(1000*(time.monotonic()-self.last))
-                result = {} if 'error' in evidence else execute(self.folder)
+                result = {} if 'error' in evidence or args[1].get('illumination') else execute(self.folder)
                 self.report = dict(result, **{'capture':evidence, 'verified':False,
                     'capture_ms':elapsed, 'total_ms':round(1000*(time.monotonic()-self.last))})
                 self.expiry = time.monotonic()+900
