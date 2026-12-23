@@ -51,16 +51,29 @@ def same_side(changes, rows):
 
 def edges(track):
     import numpy as np
-    if (len(track)<6 or track[0][0]>-220 or track[-1][0]<200 or
+    if (len(track)<5 or track[0][0]>-220 or track[-1][0]<200 or
             any(not 0<b[0]-a[0]<=250 for a,b in zip(track,track[1:])) or
             max(p[1] for p in track)-min(p[1] for p in track)>10):
         return {}
     found={}
     for k,(base,_) in track[0][2].items():
         values=[float(np.abs(row[2][k][0]-base).mean()) for row in track]
-        i=next((i for i,v in enumerate(values) if v>=10),None)
-        if (i is not None and 2<=i<=len(track)-3 and max(values[:i])<7
-                and min(values[i:])>=7 and track[-1][0]-track[i][0]>=120):
+        # A slow stream may supply only five frames. Require time on
+        # both plateaus, not a frame count that depends on camera FPS.
+        level=median(values[-3:]) if len(values)>=7 else min(values[-2:])
+        if level<12:
+            continue
+        # Use the strongest sustained rise, not the first glimpse of a
+        # wing. Reject competing transitions and large global light changes.
+        jumps=[(values[i]-values[i-1],i) for i in range(2,len(values)-1)
+               if track[-1][0]-track[i][0]>=120 and track[i-1][0]-track[0][0]>=40
+               and values[i]>=max(10,.65*level)
+               and min(values[i:])>=max(7,.55*level)]
+        if not jumps:
+            continue
+        rise,i=max(jumps)
+        if (rise>=max(4,.2*level) and max(values[:i])<.7*level
+                and all(v<.75*rise for v,j in jumps if abs(i-j)>1)):
             found[k]=(track[i-1][0],track[i][0])
     return found
 
@@ -84,6 +97,11 @@ def adjustments(landmarks):
 def select(groups):
     tracks=[g[0] for g in groups]
     changes=[edges(t) for t in tracks]
+    # Ignore a secondary region seen in just one view only when a
+    # unique shared landmark can be identified in at least three views.
+    common=[k for k in set().union(*changes) if sum(k in row for row in changes)>=2]
+    if len(common)==1 and sum(common[0] in row for row in changes)>=3:
+        changes=[{k:v for k,v in row.items() if k==common[0]} for row in changes]
     shifts,linked=adjustments(changes)
     options=[]
     for phase in (-100,0,100):
@@ -108,4 +126,8 @@ def select(groups):
     if not options:
         raise ValueError('missing target')
     _,_,phase,rows,errors=max(options,key=lambda x:x[:3])
-    return rows,errors,dict(phase_ms=phase,shared_motion=linked,adjustments_ms=shifts)
+    alignment=dict(phase_ms=phase,shared_motion=linked,adjustments_ms=shifts)
+    if linked:
+        key=next(k for k in set().union(*changes) if sum(k in row for row in changes)>=2)
+        alignment['transition_ms']=[list(row[key]) if key in row else None for row in changes]
+    return rows,errors,alignment

@@ -225,3 +225,22 @@ Les /status én gang etter 202. Kontroller ordered_ms og first mot
 kvitteringen. Modellen på opptakene kan gi et annet resultat. Ingen
 publisering. Ved tilbakeføring til 0.5.0 beholdes slug og datavolum.
 Last inn de samme private filene igjen etter omstart.
+
+## 0.5.2 · Felles bevegelse og avgrenset detaljkontroll
+
+Tidsvelgeren krever nå minst fem bilder, stabilitet på begge sider
+og et varig sprang i samme kalibrerte område. Ved sammenfall gir
+alignment.transition_ms en liste av intervaller i sortert kamerarekkefølge
+relativt til det enkelte korrigerte målet. Null betyr ingen tidsreferanse
+for denne vinkelen. Ikke bruk dette som sensortid.
+
+Valgfri focus i en kamerabinding består av [områdenavn, plass, x, y].
+Plass er 0 eller 1, hver plass kan brukes én gang. Området på 928 × 464
+piksler må ligge innenfor HD-bildet. Bare når en ellers ubesvart vinkel
+har overlappende, tvetydige kandidater i dette området, kjøres ett
+ekstra lokalt modellbilde med opptil to utsnitt. Ingen ny kilde leses.
+Gyldige tellinger og usikre funn andre steder endres ikke. focus i svaret
+er null uten kjøring og ellers listen av vinkler som fikk svar.
+Gjelder full analyse og snapshot-modus. Den eldre delte videoprøven
+uten separat førstebilde beholder opprinnelige prediksjoner.
+Ved tilbakeføring lastes 0.5.1 og den forrige profilen under samme slug.

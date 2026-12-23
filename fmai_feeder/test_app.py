@@ -526,3 +526,42 @@ class Species(unittest.TestCase):
         self.assertIsNone(candidate([v]))
         v['pred']['bird'].append([.3,.3,.5,.6])
         self.assertEqual(candidate([v]),(0,[.3,.3,.5,.6]))
+
+class FloorAndTime(unittest.TestCase):
+    def test_never_promote_rock_or_conflicting_class(self):
+        from focus import candidate,reconcile
+        from detect import overlap
+        import numpy as np
+        box=[.2,.2,.4,.4]
+        area=[.1,.1,.5,.5]
+        rough=[(box,np.array([.55,.1,.35,0]))]
+        fine=[(box,np.array([.02,0,.98,0]))]
+        self.assertTrue(candidate(rough,area,overlap))
+        self.assertEqual(reconcile(rough,fine,overlap),dict(bird=[],squirrel=[box]))
+        for p in ([.55,0,.05,.40],[0,.8,.2,0],[.05,0,.05,.9]):
+            blocked=[(box,np.array(p))]
+            self.assertIsNone(reconcile(blocked,fine,overlap))
+        self.assertIsNone(reconcile(rough,[(box,np.array([.02,.98,0,0]))],overlap))
+        other=[.3,.3,.48,.48]
+        self.assertIsNone(reconcile(rough,fine+[(other,fine[0][1])],overlap))
+        self.assertFalse(candidate(rough+[(other,fine[0][1])],area,overlap))
+
+    def test_focus_is_private_and_bounded(self):
+        from focus import regions
+        cam=dict(size=[1920,1080],cells=[['a',700,500,800,600]],focus=['a',0,250,300])
+        self.assertEqual(len(regions({'K1':cam})),1)
+        for bad in (['a',0,-1,300],['a',0,250,700],['a',2,250,300],['b',0,250,300]):
+            with self.assertRaises(ValueError):
+                regions({'K1':cam|dict(focus=bad)})
+        with self.assertRaises(ValueError):
+            regions({'K1':cam,'K3':cam})
+
+    def test_slow_arrival_requires_settling(self):
+        import numpy as np
+        from selection import edges
+        def trace(values,step=200):
+            return [(-380+i*step,80,{'middle':(np.array([v]),0)}) for i,v in enumerate(values)]
+        self.assertEqual(edges(trace([0,0,4,15,22])),{'middle':(20,220)})
+        for values in ([0,0,4,15,2],[0,0,4,6,22],[0,0,4,4,4]):
+            self.assertFalse(edges(trace(values)))
+        self.assertFalse(edges(trace([0,0,4,15,22],300)))

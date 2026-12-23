@@ -88,7 +88,7 @@ def agrees(coarse, detail, iou):
             max(coarse[j] for j in (1,2,3) if j!=label)<=.02)
 
 
-def unpack(tiles,sizes,boxes,scores,classify,overlap,reasons=None):
+def unpack(tiles,sizes,boxes,scores,classify,overlap,reasons=None,rough=None):
     import numpy as np
     groups = [[] for _ in sizes]
     uncertain = set()
@@ -133,6 +133,8 @@ def unpack(tiles,sizes,boxes,scores,classify,overlap,reasons=None):
                 reject(i,'duplicate_conflict')
             else:
                 matched.add(hits[0])
+        if rough is not None:
+            rough[i]=keep
         answers.append(None if i in uncertain else classify(
             [np.asarray(z) for z,p in keep],[p for z,p in keep],(0,0,640,640)))
         if answers[-1] is None and i not in uncertain:
@@ -199,3 +201,5 @@ def validate_profile(profile):
             x,y,a,b = crop
             if a!=b or not (0<=x<x+a<=w and 0<=y<y+b<=h):
                 raise ValueError('crop bounds')
+    from focus import regions
+    regions(profile)
