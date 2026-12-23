@@ -55,3 +55,34 @@ Kjør python3 -B -m unittest i appmappen. Pakk fra publisert revisjon etter repo
 Ved døgnskifte UTC viser FMAI_TRAFFIC channels én rad per enhet med trafikk, også utenfor topp 12. Bruk start (ms UTC), label og model. Flere anonyme enheter kan ha samme modell og label other. Behold da separate rader. day gjelder hele vinduet og last_hour siste UTC-time i det samme døgnet. Kontroller complete og hour_complete separat før sammenligning. null betyr at det mangler en tilhørende rad. Ikke fyll ut med null målinger.
 
 Begge listene viser i rekkefølge MQTT, med journalmarkør, nye publikasjoner, likt innhold, gjentatt siste identitet, retained, DUP og kanalfordeling. Hver oppført kanal viser antall forekomster og endringer siden forrige sammenlignbare melding, også over timegrensen. Bare felter fra CHANNELS med lokal teller vises. Dette er brokerens fulltilstand og sier ikke hvilken Zigbee-attributt som utløste meldingen. Ingen nye abonnementer, skriverettigheter eller persistens. Ved tilbakeføring til 0.1.5 er eksisterende tellerformat uendret.
+
+### 0.1.7 – automatisk oppdagelse av målekanaler (FMAI #519)
+
+Ingen modelliste for temperatur og fuktighet. Ved eksisterende
+`bridge/devices`-oppdatering velges entydig publisert numerisk
+`temperature` / `humidity` med samsvarende standard ZCL input-cluster
+og fysisk endpoint. Nye modeller som SNZB-02LD blir dermed oppdaget uten
+kode- eller konfigurasjonsendring. Manglende/ambivalente exposes eller
+endpoint, koordinatorer, deaktiverte enheter og blandede
+aktuator-/presence-/kontakt-/effekt-/sikkerhetsenheter konfigureres ikke.
+Uklar eller uferdig intervjuet enhet får ingen kommando. Pilot velger
+automatisk én støttet kandidat per modell, all omfatter alle kvalifiserte
+kanaler, observe sender ingenting.
+
+Cache er bare et hint: første handling på fersk naturlig kontakt er
+fysisk ZCL read; skriv kun ved bekreftet avvik på samme IEEE, endpoint,
+kluster, attributt og datatype. 30/300/10 for temperatur, 30/300/100 for
+fukt. Etter configure kreves ny fysisk readback før friskmelding. Ved
+utilgjengelig/ikke støttet attributt holdes eksisterende backoff og
+modell/firmware-sperre. En modell uten standard kanal får ikke antatt
+profil. Ingen ekstra MQTT-abonnement, polling, statusfrekvens eller
+Cloudflare-lagring, ingen endring i journal eller pluggstyring.
+
+Før release: avstem eksisterende kanaler mot faktisk Z2M-inventory og
+bevar `status.db`, verifisert 0.1.5/0.1.6-returkilde og samme runtime
+scope. Koordiner med DO-målevindu FMAI #139 og det sammenhengende
+kildedøgnet Green #6. Ikke omstart midt i kontrollvinduet. Etter støttet
+Supervisor-oppdatering: verifiser at T35 får temperatur-rad på korrekt
+IEEE/endpoint, kontrollert fysisk readback og eventuell korrigering
+30/300/10, samt fersk FMAI-status, eksisterende kanaler og arkivflyt.
+Tester bruker syntetiske Z2M-metadata og er ikke fysisk releasebevis.

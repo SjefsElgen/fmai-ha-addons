@@ -5,8 +5,11 @@ import time
 import uuid
 from datetime import datetime
 
-PILOTS = {"WSDCGQ12LM", "SNZB-02P"}
-MODELS = PILOTS | {"SNZB-02D", "SNZB-02DR2", "SNZB-02UL", "SNZB-02WD", "TH01", "TH09Z", "TS0201", "ZY-ZTH02"}
+# Discover capability, not model. These are distinct ZCL measurement channels,
+# not permission to change unrelated actuators or safety/energy sensors.
+EXCLUDED_PROPERTIES = {"presence", "occupancy", "power", "energy", "contact", "motion",
+                       "smoke", "carbon_monoxide", "gas", "water_leak", "alarm"}
+EXCLUDED_TYPES = {"switch", "light", "climate", "cover", "lock", "fan", "siren"}
 ATTR = {"temperature": ("msTemperatureMeasurement", 0x29, 10),
         "humidity": ("msRelativeHumidity", 0x21, 100)}
 BASE = "zigbee2mqtt/"
@@ -25,37 +28,53 @@ def timestamp(value):
     return int(dt.timestamp()*1000)
 
 
+def exposed_features(items):
+    for item in items:
+        if isinstance(item, dict):
+            yield item
+            yield from exposed_features(item.get("features") or [])
+
+
 def channels(devices):
     for d in devices:
         definition = d.get("definition") or {}
         model = definition.get("model")
         ieee = d.get("ieee_address", "").lower().removeprefix("0x")
         if (d.get("disabled") or not re.fullmatch("[0-9a-f]{16}", ieee)
-                or model not in MODELS or d.get("type") == "Coordinator"):
+                or not isinstance(model, str) or not model or d.get("type") == "Coordinator"):
             continue
-        def properties(items):
-            for item in items:
-                yield item.get("property")
-                yield from properties(item.get("features", []))
-        features = set(properties(definition.get("exposes", [])))
-        if features.intersection({"presence", "occupancy", "power", "energy", "contact", "motion"}):
+        features = list(exposed_features(definition.get("exposes") or []))
+        if any(f.get("type") in EXCLUDED_TYPES or f.get("name") in EXCLUDED_PROPERTIES
+               or f.get("property") in EXCLUDED_PROPERTIES for f in features):
             continue
-        for ep, data in d["endpoints"].items():
-            if not ep.isdecimal() or not 1 <= int(ep) <= 240:
+        endpoints = d.get("endpoints") or {}
+        for metric, (cluster, _, delta) in ATTR.items():
+            # wake() consumes the unsuffixed published property. If a device
+            # exposes multiple or endpoint-specific measurements we cannot
+            # establish that identity and must not configure either channel.
+            matches = [f for f in features if f.get("type") == "numeric"
+                       and f.get("property") == metric
+                       and not f.get("endpoint")
+                       and type(f.get("access")) is int and f["access"] & 1]
+            if len(matches) != 1:
                 continue
-            for metric, (cluster, _, delta) in ATTR.items():
-                if cluster not in data["clusters"]["input"]:
-                    continue
-                configs = [c for c in data.get("configured_reportings", [])
-                           if c["cluster"] == cluster and c["attribute"] in ("measuredValue", 0)]
-                c = configs[0] if len(configs) == 1 else {}
-                yield dict(ieee=ieee, endpoint=int(ep), metric=metric, model=model,
-                           name=d["friendly_name"], cluster=cluster,
-                           firmware=d.get("software_build_id") or d.get("date_code"),
-                           ready=d.get("supported") and d.get("interview_completed"),
-                           desired=values(30, 300, delta),
-                           cache=values(c.get("minimum_report_interval"), c.get("maximum_report_interval"),
-                                        c.get("reportable_change")))
+            candidates = [(ep, data) for ep, data in endpoints.items()
+                          if ep.isdecimal() and 1 <= int(ep) <= 240
+                          and cluster in (data.get("clusters") or {}).get("input", [])]
+            if len(candidates) != 1:
+                continue
+            ep, data = candidates[0]
+            configs = [c for c in data.get("configured_reportings", [])
+                       if c.get("cluster") == cluster and c.get("attribute") in ("measuredValue", 0)]
+            c = configs[0] if len(configs) == 1 else {}
+            yield dict(ieee=ieee, endpoint=int(ep), metric=metric, model=model,
+                       name=d["friendly_name"], cluster=cluster,
+                       firmware=d.get("software_build_id") or d.get("date_code"),
+                       ready=bool(d.get("supported") and d.get("interview_completed")
+                                  and not d.get("interviewing")),
+                       desired=values(30, 300, delta),
+                       cache=values(c.get("minimum_report_interval"), c.get("maximum_report_interval"),
+                                    c.get("reportable_change")))
 
 
 class Controller:
@@ -121,9 +140,16 @@ class Controller:
         self.state["cached_at"] = now
         self.state["cache_retained"] = retained
         pilots = self.state.setdefault("pilots", {})
-        for model in PILOTS:
-            candidates = [r for r in current.values() if r["model"] == model and r["ready"]]
-            if candidates and pilots.get(model) not in {r["ieee"] for r in candidates}:
+        # Pilot mode remains one live candidate per model; full mode does
+        # not consult a list. Retire stale pilot selections on discovery.
+        by_model = {}
+        for r in current.values():
+            if r["ready"]:
+                by_model.setdefault(r["model"], []).append(r)
+        for model in pilots.keys()-by_model.keys():
+            del pilots[model]
+        for model, candidates in by_model.items():
+            if pilots.get(model) not in {r["ieee"] for r in candidates}:
                 pilots[model] = min(candidates, key=lambda r:r["cache"] == r["desired"])["ieee"]
 
     def fail(self, r, now, error, unsupported=False):
@@ -215,7 +241,7 @@ class Controller:
             r.update(seen=seen, epoch=meta["epoch"], sequence=int(meta["sequence"]))
         # Prefer a live drift candidate over an untried, silent pilot.
         model = rows[0]["model"]
-        if (self.scope == "pilot" and model in PILOTS and rows[0]["ready"]
+        if (self.scope == "pilot" and rows[0]["ready"]
                 and self.state["pilots"].get(model) != rows[0]["ieee"]
                 and any(r["cache"] != r["desired"] for r in rows)):
             chosen = self.state["pilots"].get(model)
@@ -229,7 +255,8 @@ class Controller:
                 r = min(due, key=lambda x:("drift" not in x.get("active",{}), x.get("attempt_at",0)))
                 self.dispatch(r, now, start)
         for r in rows:
-            self.pattern(r, body.get(r["metric"]), now)
+            if r["ready"]:
+                self.pattern(r, body.get(r["metric"]), now)
 
     def dispatch(self, r, now, start):
         tx = uuid.uuid4().hex
@@ -332,6 +359,8 @@ class Controller:
                 self.fail(r, now, "Intet svar innen 20 s")
         if self.online and self.version:
             for r in self.rows.values():
+                if not r["ready"]:
+                    continue
                 if now-max(self.started,r.get("seen",0)) > 375000:
                     if "silent" not in r.get("active",{}):
                         r.update(normalized_at=None,normal_gaps=0)
