@@ -95,3 +95,14 @@ aldri. Svaret viser admission_delay_ms i capture for slike bestillinger.
 Fortsatt bare én bestilling på 180 sekunder ved video. Ingen automatisk
 repetisjon. Ved tilbakeføring kan 0.4.3 bygges med nytt versjonsnummer
 og samme profil. Last inn modell og profil etter omstart.
+
+## Tidskompensasjon i 0.4.5
+
+Privat profil kan angi video_shift_ms per kamera, heltall fra −1250 til
+1250, normalt 0. Positiv verdi henter en senere del av opptaket ved
+forsinket visuell respons. Begge ender flyttes likt for video og
+lysmåling. JPEG og selve hendelsestiden forblir uendret. Ingen ekstra
+forespørsler, større bytegrense eller nye modellkjøringer. target_ms
+er ønsket posisjon på opptakeren. Avvik fra klippslutt er fortsatt
+medietid. En profil må måles på uavhengige overganger før bruk til
+telling. Fjern forskyvningene ved usikker eller endret kalibrering.

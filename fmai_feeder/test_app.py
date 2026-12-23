@@ -300,6 +300,27 @@ class Capture(unittest.TestCase):
         with self.assertRaises(ValueError):
             capture.admit(self.folder,self.claim | {'clip':True},10005)
 
+    def test_shift_moves_only_pinned_video_window(self):
+        import capture
+        profile,opt,at,limits,review=capture.admit(self.folder,dict(control=True,clip=True),101123)
+        k=sorted(profile)[-1]
+        profile[k]['video_shift_ms']=768
+        with patch('capture.get_frame',side_effect=lambda *args:dict(error='transport')) as calls:
+            r=capture.collect(self.folder,profile,opt,at,limits,review)
+            self.assertEqual(r['ordered_ms'],at)
+            self.assertEqual(r['frames'][k]['target_ms'],at+768)
+            windows=[c.args[2] for c in calls.call_args_list]
+            self.assertEqual(windows.count(('1970-01-01T00:01:11.268Z','1970-01-01T00:01:12.268Z')),1)
+            self.assertEqual(windows.count(('1970-01-01T00:01:10.500Z','1970-01-01T00:01:11.500Z')),3)
+            calls.reset_mock()
+            for invalid in (-1251,1251,True,1.5,'500'):
+                profile[k]['video_shift_ms']=invalid
+                with self.assertRaises(ValueError):
+                    capture.collect(self.folder,profile,opt,at,limits,review)
+            calls.assert_not_called()
+        with self.assertRaises(ValueError):
+            capture.admit(self.folder,self.claim | {'video_shift_ms':1},10005)
+
     def test_untrusted_media(self):
         from clip import choose
         try:

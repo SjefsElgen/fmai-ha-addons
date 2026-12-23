@@ -96,18 +96,30 @@ def decode_group(root):
 def collect(folder, profile, options, stamp_ms, limits, review):
     from PIL import Image
     registry = sources(profile, options)
-    stamp = datetime.fromtimestamp(stamp_ms / 1000, timezone.utc).isoformat(
-        timespec='milliseconds').replace('+00:00', 'Z')
     illumination = options.get('illumination',False)
+    def iso(delta):
+        return datetime.fromtimestamp((stamp_ms+delta)/1000, timezone.utc).isoformat(
+            timespec='milliseconds').replace('+00:00','Z')
+    stamps = dict.fromkeys(registry,iso(0))
+    shifts = {}
     if options.get('clip'):
+        # A late visual response appears later on the recorder timeline.
+        # Move both ends equally, retaining the same byte cap and tail selector.
         bounds = (-2000,1000) if illumination else (-500,500)
-        stamp = tuple(datetime.fromtimestamp((stamp_ms+d)/1000, timezone.utc).isoformat(
-            timespec='milliseconds').replace('+00:00','Z') for d in bounds)
+        for k in registry:
+            shift = profile[k].get('video_shift_ms',0)
+            if type(shift) is not int or abs(shift)>1250:
+                raise ValueError('video shift')
+            shifts[k] = shift
+            stamps[k] = tuple(iso(shift+d) for d in bounds)
     deadline = time.monotonic() + (15 if options.get('clip') else 5)
     with ThreadPoolExecutor(max_workers=4) as executor:
-        jobs = {k: executor.submit(get_frame, options['entry'], v, stamp, limits[k], deadline)
+        jobs = {k: executor.submit(get_frame, options['entry'], v, stamps[k], limits[k], deadline)
                 for k, v in registry.items()}
         info = {k: job.result() for k, job in jobs.items()}
+    for k,shift in shifts.items():
+        info[k]['video_shift_ms'] = shift
+        info[k]['target_ms'] = stamp_ms + shift
     data = {k: v.pop('data', None) for k, v in info.items()}
     evidence = dict(ordered_ms=stamp_ms, frames=info, verified=False)
     if any(not b for b in data.values()) or len({v['sha256'] for v in info.values()}) != 4:
