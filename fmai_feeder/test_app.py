@@ -195,6 +195,10 @@ class Capture(unittest.TestCase):
         self.assertEqual(batch.shape,(3,3,640,640))
         self.assertEqual(tiles[-1][4].dest,(552,544,88,88))
         self.profile['K3']['detail'].append([0,0,100,100])
+        batch,tiles,_=pack(sorted(self.profile),[out.getvalue()]*4,self.profile)
+        self.assertEqual(batch.shape,(3,3,640,640))
+        self.assertEqual(tiles[-1][5].dest,(552,128,88,88))
+        self.profile["K3"]["detail"].append([0,0,100,100])
         with self.assertRaises(ValueError):
             pack(sorted(self.profile),[out.getvalue()]*4,self.profile)
 
@@ -329,3 +333,37 @@ class Capture(unittest.TestCase):
             self.skipTest('runtime wheels required')
         with self.assertRaises(av.error.FFmpegError):
             choose(b'no video',[1920,1080],500)
+
+
+class Alignment(unittest.TestCase):
+    def test_shared_motion_only(self):
+        from selection import adjustments
+        self.assertEqual(adjustments([{},dict(p=(0,40)),dict(p=(80,120)),{}]),
+                         ([0,-40,40,0],True))
+        for changes in [[{'p':(0,40)},{'p':(400,440)}],
+                        [{'p':(0,40)},{'q':(80,120)}],
+                        [{'p':(0,40),'q':(20,90)},{'p':(0,40)}]]:
+            self.assertFalse(adjustments(changes)[1])
+
+    def test_alignment_moves_only_matching_views(self):
+        import numpy as np
+        from selection import select,GRID
+        def group(start):
+            track=[(t,70,{'a':(np.array([30 if t>=start else 0]),10)})
+                   for t in range(-400,401,100)]
+            return track,{t:(t,None,t+1000) for t in GRID}
+        groups=[group(700),group(0),group(200),group(700)]
+        rows,errors,proof=select(groups)
+        self.assertEqual([r[0] for r in rows],[0,-100,100,0])
+        self.assertEqual(errors,[0]*4)
+        self.assertTrue(proof['shared_motion'])
+        groups[1][0][0]=( -400,20,groups[1][0][0][2])
+        self.assertFalse(select(groups)[2]['shared_motion'])
+
+    def test_invalid_dynamic_profile(self):
+        from packing import validate_profile
+        cam=dict(cells=[],size=[1920,1080],dynamic=True)
+        for update in [dict(dynamic=False),dict(dynamic=1),dict(size=[4096,4096]),
+                       dict(cells=[['p',0,0,1,1]]*2)]:
+            with self.assertRaises(ValueError):
+                validate_profile({'K1':cam,'K2':cam|update})

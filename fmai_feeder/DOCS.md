@@ -106,3 +106,18 @@ forespørsler, større bytegrense eller nye modellkjøringer. target_ms
 er ønsket posisjon på opptakeren. Avvik fra klippslutt er fortsatt
 medietid. En profil må måles på uavhengige overganger før bruk til
 telling. Fjern forskyvningene ved usikker eller endret kalibrering.
+
+## Hendelsesstyrt bildevalg i 0.4.6
+
+Alle kameraene i en privat videoprofil kan bruke dynamic=true.
+Hver dekoder beholder inntil fem kandidater i samme ettsekundsuttak.
+Et vedvarende utslag i én felles sitteplass kan justere tidspunktet
+per vinkel rundt medianen, maksimalt 200 ms. Flere utslag, globale
+lysvariasjoner eller for stor avstand gir ingen slik korreksjon.
+Et felles steg på inntil 100 ms velges fra lokal kontrast og
+tidsavvik før én inferens. alignment inneholder phase_ms,
+shared_motion og adjustments_ms i sortert kamerarekkefølge.
+residual_ms måles mot justert mål. Fysisk eksponering er ukjent.
+En femte detaljrute for et kamera kan bruke ledig plass i samme
+tensor. Ingen utvidelse av bytegrense, antall modellkall eller
+lagringstid. Fjern dynamic og femte detaljrute før tilbakeføring.

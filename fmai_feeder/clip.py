@@ -8,7 +8,7 @@ import sys
 import time
 
 
-def choose(raw, size, tail_ms, illumination=False):
+def choose(raw, size, tail_ms, illumination=False, cells=None):
     import av
     with av.open(BytesIO(raw), format='mov', options={'enable_drefs':'0'}) as src:
         if len(src.streams.video) != 1:
@@ -26,7 +26,12 @@ def choose(raw, size, tail_ms, illumination=False):
             raise ValueError('duration')
         stream.thread_count = 1
         target = duration - tail_ms
-        src.seek(int(target / tick), stream=stream, backward=True, any_frame=False)
+        seek=target
+        if cells is not None:
+            from selection import GRID,observe
+            trace,choices=[],{}
+            seek=max(0,target-500)
+        src.seek(int(seek / tick), stream=stream, backward=True, any_frame=False)
         before = previous = key = None
         signal = []
         if illumination and duration < 2900:
@@ -57,6 +62,19 @@ def choose(raw, size, tail_ms, illumination=False):
                              for r in (1,5) for c in (1,5)]
                     signal.append([round(float(pos-duration),3),*means])
                 continue
+            if cells is not None:
+                rel=round(float(pos-target),3)
+                if rel < -500:
+                    continue
+                if key is None:
+                    raise ValueError('incomplete coverage')
+                observe(trace,frame,rel,cells)
+                for slot in GRID:
+                    if slot not in choices or abs(rel-slot)<abs(choices[slot][0]-slot):
+                        choices[slot]=(rel,frame,round(float(pos),3))
+                if rel>=350:
+                    break
+                continue
             if pos < target:
                 before = (pos, frame)
                 continue
@@ -69,6 +87,9 @@ def choose(raw, size, tail_ms, illumination=False):
             return output.getvalue(), dict(pts_ms=round(float(at),3),
                 duration_ms=round(float(duration),3),keyframe=bool(selected.key_frame),
                 residual_ms=round(float(at-target),3),decoded=n+1,exposure_ms=None)
+        if cells is not None and choices and trace[0][0]<=0<=trace[-1][0]:
+            return (trace,choices),dict(duration_ms=round(float(duration),3),
+                                        decoded=n+1,exposure_ms=None)
         if illumination and len(signal)>=12 and signal[0][0]<=-2750 and signal[-1][0]>=-250:
             return None,dict(luma=signal,duration_ms=round(float(duration),3),exposure_ms=None)
         raise ValueError('missing target')
@@ -80,12 +101,19 @@ if __name__ == '__main__':
     resource.setrlimit(resource.RLIMIT_FSIZE, (5000000,5000000))
     root = Path(sys.argv[1])
     profile = json.loads((root/'profile').read_bytes())
-    timings = []
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    timings,groups = [],[]
+    measure = (root/'illumination').exists()
+    dynamic = not measure and all(v.get('dynamic') is True for v in profile.values())
+    metadata = {}
     for i,k in enumerate(sorted(profile)):
         raw = (root/f'{i}.mp4').read_bytes()
-        measure = (root/'illumination').exists()
         try:
-            output, timing = choose(raw, profile[k]['size'], 3000 if measure else 500, measure)
+            output, timing = choose(raw, profile[k]['size'], 3000 if measure else 500, measure,
+                                    profile[k]['cells'] if dynamic else None)
+            if dynamic:
+                groups.append(output)
+                output=None
         except (ValueError,OSError) as exc:
             if not measure:
                 raise
@@ -99,5 +127,13 @@ if __name__ == '__main__':
         if output is not None:
             (root/f'{i}.jpg').write_bytes(output)
         timings.append(timing)
-    print(json.dumps(dict(times=timings,decode_cpu_ms=round(time.process_time()*1000),
+    if dynamic:
+        from selection import select
+        rows,errors,alignment=select(groups)
+        metadata['alignment']=alignment
+        for i,(_,frame,pts) in enumerate(rows):
+            frame.to_image().save(root/f'{i}.jpg','JPEG',quality=96)
+            timings[i].update(pts_ms=pts,keyframe=bool(frame.key_frame),
+                              residual_ms=round(errors[i],3))
+    print(json.dumps(dict(times=timings,**metadata,decode_cpu_ms=round(time.process_time()*1000),
                          decode_peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)))

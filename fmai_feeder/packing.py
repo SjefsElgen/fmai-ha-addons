@@ -60,12 +60,12 @@ def pack(cameras,frames,profile):
             raise ValueError('scene mismatch')
         if paired:
             for j,crop in enumerate(camera.get('detail',[])):
-                if j>=4 or i%2 or len(crop)!=4 or any(type(k)!=int for k in crop):
+                if j>=5 or i%2 or len(crop)!=4 or any(type(k)!=int for k in crop):
                     raise ValueError('bad detail layout')
                 x,y,a,b = crop
                 if a!=b or not (0<=x<x+a<=w and 0<=y<y+b<=h):
                     raise ValueError('bad detail region')
-                parts.append(Tile(i,(552,(32,224,416,544)[j],88,88),tuple(crop),True))
+                parts.append(Tile(i,(552,(32,224,416,544,128)[j],88,88),tuple(crop),True))
         with Image.open(BytesIO(data),formats=['JPEG']) as im:
             rgb = im.convert('RGB')
             for tile in parts:
@@ -151,6 +151,10 @@ def validate_profile(profile):
     import re
     if type(profile) is not dict or not profile:
         raise ValueError('profile')
+    if any(type(c) is not dict or type(c.get('dynamic',False)) is not bool for c in profile.values()):
+        raise ValueError('dynamic')
+    if len({c.get('dynamic',False) for c in profile.values()})!=1:
+        raise ValueError('mixed timing')
     for key,cam in profile.items():
         if not re.fullmatch(r'K[1-9][0-9]*',key) or not isinstance(cam,dict):
             raise ValueError('camera')
@@ -159,8 +163,11 @@ def validate_profile(profile):
             raise ValueError('size')
         w,h = size
         cells,detail = cam.get('cells'),cam.get('detail',[])
-        if type(cells)!=list or type(detail)!=list or len(detail)>4:
+        if type(cells)!=list or type(detail)!=list or len(detail)>5:
             raise ValueError('regions')
+        if cam.get('dynamic') and (len(cells)>12 or w*h>5000000 or
+                len({c[0] for c in cells if isinstance(c,list) and c and type(c[0]) is str})!=len(cells)):
+            raise ValueError('dynamic cells')
         for cell in cells:
             if (type(cell)!=list or len(cell)!=5 or type(cell[0])!=str
                     or not re.fullmatch(r'[a-zA-Z0-9_-]{1,48}',cell[0])
