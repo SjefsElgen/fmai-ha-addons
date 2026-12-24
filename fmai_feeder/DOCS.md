@@ -294,3 +294,12 @@ as historical and cannot overwrite a retained automatic visit.
 No manual review key is included. Existing review expiry is unchanged.
 Reinstall 0.5.6 with the same private profile and model digests for
 rollback. No stored history or settings migration.
+
+## 0.5.8 · Candidate for #334
+
+The detail response includes bindings keyed by camera. Each binds the selected
+JPEG digest to its thumbnail digest, dimensions and byte length at generation. Missing,
+duplicated or mismatched previews cannot replace a visit. Summary reads omit
+the bindings. Pair this version with the corresponding Worker before rollout.
+Focus recovery no longer collapses distinct fine boxes below 0.70 IoU or adds
+a whole bird whose box contains the centre of an existing fragment.

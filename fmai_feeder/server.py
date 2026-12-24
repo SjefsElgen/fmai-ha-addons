@@ -97,7 +97,7 @@ class App:
         self.last = self.updated = now
         return True
 
-    def keep_visit(self, report, thumbs, control):
+    def keep_visit(self, report, thumbs, control, bindings=None):
         # Independent of one-time diagnostics. Retain one complete, read-only
         # group. Never combine a previous estimate with newer frames.
         if (report.get('error') or report['capture'].get('error') or
@@ -105,11 +105,31 @@ class App:
                 {v['camera'] for v in report['views']}!=set(thumbs) or
                 any(not data or len(data)>300000 for data in thumbs.values())):
             return
+        from io import BytesIO
+        from PIL import Image
+        frames = report['capture'].get('frames', {})
+        if not bindings or set(bindings) != set(thumbs) or len(set(thumbs.values())) != 4:
+            return
+        for k, data in thumbs.items():
+            try:
+                with Image.open(BytesIO(data), formats=['JPEG']) as im:
+                    preview = list(im.size)
+            except (OSError, ValueError, Image.DecompressionBombError):
+                return
+            original = frames.get(k, {}).get('size')
+            if (not original or preview[0]>800 or preview[1]>450 or
+                    abs(preview[0]*original[1]-preview[1]*original[0])>max(original)):
+                return
+            source = frames.get(k, {}).get('image_sha256')
+            if (not isinstance(source, str) or not re.fullmatch('[0-9a-f]{64}', source)
+                    or bindings[k] != dict(camera=k, source=source, original=original, preview=preview,
+                                           sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))):
+                return
         if self.visit and control and not self.visit['control']:
             return
         self.visit=dict(id=secrets.token_hex(16),control=control,
             profile=hashlib.sha256((self.folder/'profile').read_bytes()).hexdigest(),
-            report=report,images=dict(thumbs),until=time.monotonic()+86400)
+            report=report,bindings=bindings,images=dict(thumbs),until=time.monotonic()+86400)
 
     def read_visit(self, key=None):
         self.cleanup()
@@ -118,6 +138,7 @@ class App:
             return dict(visit=None)
         out={k:v[k] for k in ('id','control','profile','report')}
         if key is not None:
+            out['bindings']=v['bindings']
             out['images']={k:base64.b64encode(data).decode() for k,data in v['images'].items()}
         return dict(visit=out)
 
@@ -134,7 +155,7 @@ class App:
     def info(self):
         path=self.folder/'profile'
         cameras=sorted(json.loads(path.read_bytes())) if path.is_file() else []
-        return dict(cameras=cameras,version='0.5.7',machine=platform.machine(),available_kib=available(),
+        return dict(cameras=cameras,version='0.5.8',machine=platform.machine(),available_kib=available(),
                     cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
@@ -248,6 +269,7 @@ class App:
                 if not args[-1]:
                     evidence['admission_delay_ms'] = received-args[2]
                 thumbs = evidence.pop('thumbnails', {})
+                bindings = evidence.pop('thumbnail_bindings', {})
                 elapsed = round(1000*(time.monotonic()-self.last))
                 if 'error' in evidence or args[1].get('illumination'):
                     result={}
@@ -268,7 +290,7 @@ class App:
                     'capture_ms':elapsed, 'total_ms':round(1000*(time.monotonic()-self.last))})
                 self.expiry = time.monotonic()+900
                 if album or share:
-                    self.keep_visit(self.report,thumbs,share)
+                    self.keep_visit(self.report,thumbs,share,bindings)
                 if thumbs and not album:
                     self.review = dict(key=review_key or secrets.token_hex(16), images=thumbs, until=time.monotonic()+180)
                     return dict(self.report, review_key=self.review['key'])

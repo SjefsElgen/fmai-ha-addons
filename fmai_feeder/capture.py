@@ -161,6 +161,7 @@ def collect(folder, profile, options, stamp_ms, limits, review):
         stamp = datetime.fromtimestamp(stamp_ms/1000, timezone.utc).isoformat(
             timespec='milliseconds').replace('+00:00','Z')
     thumbs = {}
+    bindings = {}
     for k, raw in data.items():
         with Image.open(BytesIO(raw), formats=['JPEG']) as im:
             info[k]['size'] = list(im.size)
@@ -173,10 +174,14 @@ def collect(folder, profile, options, stamp_ms, limits, review):
                 buf = BytesIO()
                 im.save(buf, 'JPEG', quality=88)
                 thumbs[k] = buf.getvalue()
+                if 'image_sha256' in info[k]:
+                    bindings[k] = dict(camera=k, source=info[k]['image_sha256'],
+                                       original=info[k]['size'], preview=list(im.size),
+                                       sha256=sha256(thumbs[k]).hexdigest(), bytes=len(thumbs[k]))
     with ZipFile(folder / 'images', 'x') as archive:
         for k, raw in data.items():
             archive.writestr(k + '-' + stamp.replace(':', '-') + '.jpg', raw)
-    return dict(evidence, thumbnails=thumbs)
+    return dict(evidence, thumbnails=thumbs, thumbnail_bindings=bindings)
 
 
 def inventory(profile):

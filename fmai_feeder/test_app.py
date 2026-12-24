@@ -678,27 +678,69 @@ class AlbumVisit(unittest.TestCase):
         self.assertEqual(r['added'],1)
         self.assertEqual(preds[0]['bird'][1][3],1)
 
+class RecoveryRegression(unittest.TestCase):
+    def test_two_distinct_neighbours_do_not_become_one(self):
+        from detect import overlap
+        from focus import reconcile
+        import numpy as np
+        boxes=[[.2,.2,.4,.4],[.26,.2,.46,.4]]
+        for a,b in [(.45,.04),(.04,.45)]:
+            rough=[(box,np.array([.50,a,b,.01])) for box in boxes]
+            fine=[(box,np.array([.01,.97,.01,.01] if a>b else [.01,.01,.97,.01])) for box in boxes]
+            self.assertIsNone(reconcile(rough,fine,overlap))
+
+    def test_fragment_whole_and_separate(self):
+        from detect import overlap
+        from focus import recover_birds
+        from PIL import Image
+        import numpy as np
+        data=io.BytesIO()
+        Image.new('RGB',(1920,1080)).save(data,format='JPEG')
+        preds=[dict(bird=[[100/1920,550/1080,150/1920,600/1080]],squirrel=[])]
+        boxes=np.array([[[80,60,300,310],[400,100,500,200]]])/640
+        scores=np.array([[[.01,.99,0,0],[.02,.98,0,0]]])
+        answer=recover_birds({'K1':dict(search=[0,440])},['K1'],[data.getvalue()],[[1920,1080]],
+                             preds,lambda a:(boxes,scores),overlap)
+        self.assertEqual(answer['added'],1)
+        self.assertAlmostEqual(preds[0]['bird'][1][0],400/1920)
+
 class VisitDisplay(unittest.TestCase):
     def test_private_read_only_and_expiring(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
             (root/'profile').write_bytes(b'{}')
             app=App(root)
-            thumbs={f'K{i}':b'jpeg' for i in range(1,5)}
-            report=dict(capture={},views=[dict(camera=k) for k in thumbs])
-            app.keep_visit(report,thumbs,True)
+            import hashlib
+            from PIL import Image
+            thumbs={}
+            for i in range(1,5):
+                buf=io.BytesIO()
+                Image.new('RGB',(160,90),(i*45,0,0)).save(buf,'JPEG')
+                thumbs[f'K{i}']=buf.getvalue()
+            frames={k:dict(image_sha256=k[-1]*64,size=[1920,1080]) for k in thumbs}
+            report=dict(capture=dict(frames=frames),views=[dict(camera=k) for k in thumbs])
+            bindings={k:dict(camera=k,source=frames[k]['image_sha256'],original=[1920,1080],preview=[160,90],
+                             sha256=hashlib.sha256(data).hexdigest(),bytes=len(data))
+                      for k,data in thumbs.items()}
+            app.keep_visit(report,dict(thumbs,K3=thumbs['K4'],K4=thumbs['K3']),True,bindings)
+            self.assertIsNone(app.visit)
+            app.keep_visit(report,thumbs,True,{})
+            self.assertIsNone(app.visit)
+            app.keep_visit(report,thumbs,True,bindings)
             first=app.read_visit()['visit']
             self.assertNotIn('images',first)
+            self.assertNotIn('bindings',first)
+            self.assertEqual(app.read_visit(first['id'])['visit']['bindings'],bindings)
             self.assertTrue(first['control'])
             self.assertNotIn('visit',app.info())
             self.assertEqual(len(app.read_visit(first['id'])['visit']['images']),4)
-            app.keep_visit(report,thumbs,False)
+            app.keep_visit(report,thumbs,False,bindings)
             self.assertIsNone(app.read_visit(first['id'])['visit'])
-            app.keep_visit(report,thumbs,True)
+            app.keep_visit(report,thumbs,True,bindings)
             self.assertFalse(app.read_visit()['visit']['control'])
             with patch('time.monotonic',return_value=app.visit['until']):
                 self.assertIsNone(app.read_visit()['visit'])
-            app.keep_visit(report,thumbs,False)
+            app.keep_visit(report,thumbs,False,bindings)
             app.post('/clear',{})
             self.assertIsNone(app.read_visit()['visit'])
 

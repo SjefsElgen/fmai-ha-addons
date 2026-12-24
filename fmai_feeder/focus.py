@@ -42,7 +42,7 @@ def reconcile(rough,fine,iou):
         return None
     # All proposals must describe one localized animal of the same class.
     if any(int(q.argmax())!=label or q[label]<.65 or
-           any(iou(z,u)<.45 for u,_ in fine) for z,q in fine):
+           any(iou(z,u)<.70 for u,_ in fine) for z,q in fine):
         return None
     if any(iou(pos,z)<.35 or q[3]>=.1 or q[3-label]>.25 or q[3-label]>q[label]
            for z,q in rough):
@@ -123,7 +123,9 @@ def recover_birds(profile,cameras,frames,sizes,preds,run,iou):
                     or (r>637 and x+640<w) or (b>637 and y+640<h)):
                 continue
             pos=[(x+l)/w,(y+t)/h,(x+r)/w,(y+b)/h]
+            # A new whole-body box may contain the original fragment, or vice versa.
             if any(iou(pos,u)>.15 or
+                   (pos[0]<=(u[0]+u[2])/2<=pos[2] and pos[1]<=(u[1]+u[3])/2<=pos[3]) or
                    (u[0]<=(pos[0]+pos[2])/2<=u[2] and u[1]<=(pos[1]+pos[3])/2<=u[3])
                    for u in pred['bird']+extra):
                 continue
