@@ -30,12 +30,13 @@ def digest(value):
 class Traffic:
     def __init__(self, saved, log):
         self.data, self.log = saved, log
-        self.topics, self.previous = {}, {}
+        self.topics, self.previous, self.previous_fields = {}, {}, {}
         self.connected = None
 
     def connect(self, now):
         self.topics.clear()
         self.previous.clear()
+        self.previous_fields.clear()
         self.connected = now
         self.previewed = False
 
@@ -52,6 +53,7 @@ class Traffic:
         self.topics = topics
         addresses = {x[0] for x in topics.values()}
         self.previous = {k:v for k,v in self.previous.items() if k in addresses}
+        self.previous_fields = {k:v for k,v in self.previous_fields.items() if k in addresses}
 
     def preview(self, now):
         if self.connected is not None and not self.previewed and now-self.connected >= 120000 and "hour" in self.data:
@@ -128,6 +130,9 @@ class Traffic:
         if fresh:
             current = {k:digest(v) for k,v in body.items() if k not in SKIP}
             self.previous[addr] = (key, current)
+            # A sparse publication can omit a channel; it is not a value change.
+            # Keep only the fixed channel allowlist in memory, not arbitrary payload keys.
+            last_fields = self.previous_fields.setdefault(addr, {})
         for w in windows:
             if addr not in w["devices"]:
                 label = name if re.fullmatch("[A-Z]{1,6}[0-9]{2,3}", name) else "other"
@@ -147,4 +152,7 @@ class Traffic:
                         continue
                     counts = r["fields"].setdefault(k, [0, 0])
                     counts[0] += 1
-                    counts[1] += int(previous is not None and k in previous and previous[k] != value)
+                    compare = last_fields if k in CHANNELS else previous
+                    counts[1] += int(compare is not None and k in compare and compare[k] != value)
+        if fresh:
+            last_fields.update((k, v) for k, v in current.items() if k in CHANNELS)

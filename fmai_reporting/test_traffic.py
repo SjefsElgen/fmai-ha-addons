@@ -37,6 +37,34 @@ class Counts(unittest.TestCase):
         self.assertEqual(r["fields"],{"temperature":[3,1]})
         self.assertNotIn("last_seen",json.dumps(self.stats.data))
 
+    def test_sparse_climate_fields_compare_last_observed_channel(self):
+        self.send(1, temperature=20.21, humidity=41.02)
+        self.send(2, battery=90)
+        self.send(3, now=HOUR, temperature=20.22)
+        self.send(4, now=HOUR+1, battery=90)
+        self.send(5, now=HOUR+2, humidity=41.02)
+        self.send(6, now=HOUR+3, temperature=99, retain=True)
+        self.send(7, now=HOUR+4, temperature=20.22)
+        self.send(7, now=HOUR+5, temperature=20.22, dup=True)
+        self.send(8, now=HOUR+6, temperature=20.22)
+        self.assertEqual(self.row("day")["fields"]["temperature"], [4,1])
+        self.assertEqual(self.row("hour")["fields"]["temperature"], [3,1])
+        self.assertEqual(self.row("day")["fields"]["humidity"], [2,0])
+        self.assertEqual(self.row("day")["fields"]["battery"], [2,0])
+        self.assertEqual(self.row("day")["fresh"], 7)
+        self.assertEqual(self.row("day")["same"], 1)
+
+    def test_sparse_fields_do_not_compare_across_reconnect_or_removed_device(self):
+        self.send(1, temperature=10)
+        self.stats.discover([], BASE)
+        self.stats.discover([DEVICE], BASE)
+        self.send(2, temperature=11)
+        self.stats.connect(2)
+        self.stats.discover([DEVICE], BASE)
+        self.send(3, battery=90)
+        self.send(4, temperature=12)
+        self.assertEqual(self.row()["fields"]["temperature"], [3,0])
+
     def test_clocks_restart_and_silence(self):
         self.send(1, energy=100.01)
         self.send(2, now=HOUR, energy=100.02)
