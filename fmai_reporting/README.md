@@ -86,3 +86,24 @@ Supervisor-oppdatering: verifiser at T35 får temperatur-rad på korrekt
 IEEE/endpoint, kontrollert fysisk readback og eventuell korrigering
 30/300/10, samt fersk FMAI-status, eksisterende kanaler og arkivflyt.
 Tester bruker syntetiske Z2M-metadata og er ikke fysisk releasebevis.
+
+### 0.1.8 – sammenlign siste observerte kanal (#6)
+
+Etter at Z2M cachefiltrering gir sparsomme publikasjoner, skal en endring
+i temperatur, fukt eller annen kjent kanal sammenlignes med siste
+observerte verdifelt for samme enhet, selv om mellomliggende
+publikasjoner mangler feltet. Identiske hele publikasjoner måles som før.
+Kun hash for fast CHANNELS-allowlist beholdes i minnet, aldri råverdier
+eller ny persistens. Tilkobling på nytt og bortfalt enhet nullstiller
+sammenligningsgrunnlaget; behold complete/hour_complete-kontrakten.
+Ikke-retained, markert publication og siste identitetskontroll er uendret;
+dette er ikke fysisk ZCL-bevis eller eksakt dedup over vilkårlig replay.
+
+Feltendringstelleren i 0.1.7 kunne underregistrere endringer når et felt
+manglet i mellomliggende publikasjon. Forekomst-, MQTT-, identisk
+nyttelast- og loggtellere er uendret, men sammenlign ikke gammel og ny
+feltendringsteller som identisk målemetode. Hold 25.12
+11:41:03 UTC–26.12 11:41:03 UTC-segmentet på 0.1.7; ikke installer
+kandidaten før målevinduet er bevart og ordinære kilde-/rollbackporter
+er avklart. Ingen endring i rapporteringskommandoer, journal, radio,
+sikkerhet, energi, relé, Gold eller skyjobber.
