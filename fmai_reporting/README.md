@@ -107,3 +107,22 @@ feltendringsteller som identisk målemetode. Hold 25.12
 kandidaten før målevinduet er bevart og ordinære kilde-/rollbackporter
 er avklart. Ingen endring i rapporteringskommandoer, journal, radio,
 sikkerhet, energi, relé, Gold eller skyjobber.
+
+## 0.1.9 – #6 physical traffic
+
+Use FMAI_TRAFFIC plugs (five-minute UTC start in ms), hour or day.
+Compare complete windows only. The existing QoS 0 subscription counts
+SP01–10 and fmai/plug-readings before validation. wire.live includes
+every new delivery including physical republish, recovery and mirrors.
+Retained subscription replay is separate. DUP is a flag, not another packet.
+This measures broker fanout to one client, not publisher ingress or TCP retries.
+plug_mqtt includes retained, wire.live excludes it. Logging is separate.
+For device attribution add direct packets to sum(groups[name][size]/size)
+in windows without retained, unknown or unregistered traffic. This allocates
+a shared send equally across participating devices. Never sum participation
+counts. mirror includes projections without series such as recovery.
+Nested records add observations only, with discovery and sequence checks
+and bounded inflation. fresh is a passive classifier, not signature proof.
+Ignore __fmai_zcl for same. The controller never wakes on a shared packet.
+No change to radio policy, subscriptions, cloud output or database schema.
+Rollback to 0.1.7 using the matching Supervisor backup and existing volume.
