@@ -7,7 +7,7 @@ import time
 import urllib.request
 from pathlib import Path
 import paho.mqtt.client as mqtt
-from traffic import Traffic
+from traffic import Traffic, PLUG
 from reporting import Controller, BASE, RESPONSE
 
 STATUS = "fmai/reporting/v1/status"
@@ -136,7 +136,13 @@ def main():
         nonlocal received
         received = start = time.perf_counter_ns()
         topic, now = msg.topic, clock()
+        known_device = (topic != BASE+"fmai/plug-readings" and (topic in traffic.topics
+                        or (topic.startswith(BASE) and PLUG.fullmatch(topic[len(BASE):]))))
+        body = None
         try:
+            if topic == BASE+"fmai/plug-readings":
+                traffic.shared(msg.payload, now, msg.retain, msg.dup, BASE)
+                return
             if topic not in traffic.topics and topic not in app.topics and topic not in app.plug_topics and not topic.startswith((BASE+"bridge/",ACK)):
                 return
             body = json.loads(msg.payload)
@@ -177,10 +183,13 @@ def main():
                     app.wake(topic,body,now,start)
                     if before != app.next_send or events:
                         save()
-            if isinstance(body, dict) and (topic in traffic.topics or topic == BASE+"bridge/logging"):
-                traffic.observe(topic,body,now,msg.retain,msg.dup,BASE)
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError) as e:
             print("Invalid MQTT payload",type(e).__name__)
+        finally:
+            # Keep the existing controller order and count device packets even
+            # when JSON decoding or controller processing failed.
+            if known_device or (topic == BASE+"bridge/logging" and isinstance(body, dict)):
+                traffic.observe(topic,body,now,msg.retain,msg.dup,BASE)
 
     client.on_connect, client.on_message = connect, message
     req = urllib.request.Request("http://supervisor/services/mqtt",

@@ -2,9 +2,12 @@
 import hashlib
 import json
 import re
+import base64
+import zlib
 
+PLUG = re.compile(r"SP(?:0[1-9]|10)")
 HOUR = 3600000
-SKIP = {"__fmai_journal", "last_seen", "linkquality"}
+SKIP = {"__fmai_zcl", "__fmai_journal", "last_seen", "linkquality"}
 
 
 # Report only physical channels, never arbitrary MQTT keys, values or addresses.
@@ -30,12 +33,14 @@ def digest(value):
 class Traffic:
     def __init__(self, saved, log):
         self.data, self.log = saved, log
-        self.topics, self.previous = {}, {}
+        self.topics, self.previous, self.previous_fields = {}, {}, {}
         self.connected = None
 
     def connect(self, now):
         self.topics.clear()
         self.previous.clear()
+        self.previous_fields.clear()
+        self.short = {}
         self.connected = now
         self.previewed = False
 
@@ -52,6 +57,7 @@ class Traffic:
         self.topics = topics
         addresses = {x[0] for x in topics.values()}
         self.previous = {k:v for k,v in self.previous.items() if k in addresses}
+        self.previous_fields = {k:v for k,v in self.previous_fields.items() if k in addresses}
 
     def preview(self, now):
         if self.connected is not None and not self.previewed and now-self.connected >= 120000 and "hour" in self.data:
@@ -103,12 +109,77 @@ class Traffic:
     def summary(window):
         rows = list(window["devices"].values())
         top = sorted(rows, key=lambda r:r["fresh"], reverse=True)[:12]
+        wire = window.get("wire", {})
+        plug_device_mqtt = sum(v for k,v in wire.items() if PLUG.fullmatch(k))
         return dict(start=window["start"], complete=window.get("complete", False),
-                    devices=len(rows), mqtt=sum(r["mqtt"] for r in rows),
+                    wire=wire, devices=len(rows), mqtt=window.get("unregistered", 0)+sum(r["mqtt"] for r in rows)+window.get("shared", 0),
+                    shared=window.get("shared", 0), invalid_series=window.get("invalid_series", 0),
+                    plug_device_mqtt=plug_device_mqtt, plug_mqtt=plug_device_mqtt+window.get("shared", 0),
+                    invalid_device=window.get("invalid_device", 0),
                     fresh=sum(r["fresh"] for r in rows), logging=window["logging"], echoes=window["echoes"],
                     top=[[r["label"], r["model"], r["fresh"], r["same"]] for r in top])
 
-    def observe(self, topic, body, now, retain, dup, base):
+    def packet(self, name, now, retain, dup):
+        # One existing QoS 0 subscription. Count before decoding or discovery.
+        self.rotate(now)
+        start = now//300000*300000
+        if self.short.get("start") != start:
+            if self.short:
+                self.short["complete"] = (self.connected <= self.short["start"]
+                                          and self.short["start"]+300000 == start)
+                self.log("plugs", self.short)
+            self.short = dict(start=start)
+        for w in (self.short, self.data["hour"], self.data["day"]):
+            p = w.setdefault("wire", {})
+            p[name] = p.get(name, 0)+1
+            for key, flag in (("retained", retain), ("dup", dup), ("live", not retain)):
+                p[key] = p.get(key, 0)+int(flag)
+
+    def attribution(self, names, kind):
+        for w in (self.short, self.data["hour"], self.data["day"]):
+            p = w["wire"]
+            p[kind] = p.get(kind, 0)+1
+            for name in names:
+                # Overlapping participation and exact equal shares by group size.
+                groups = p.setdefault("groups", {}).setdefault(name, {})
+                size = str(len(names))
+                groups[size] = groups.get(size, 0)+1
+
+    def shared(self, body, now, retain, dup, base):
+        # Physical count includes immediate HA projections, even without a series.
+        self.packet("shared", now, retain, dup)
+        windows = self.data["hour"], self.data["day"]
+        for window in windows:
+            window["shared"] = window.get("shared", 0) + 1
+        if retain:
+            return
+        try:
+            # Count the broker delivery even when JSON/series parsing fails.
+            # Runtime passes raw MQTT bytes; test callers may pass dictionaries.
+            if isinstance(body, (bytes, bytearray)):
+                if len(body) > 100000:
+                    raise ValueError("shared packet size")
+                body = json.loads(body)
+            if not isinstance(body, dict):
+                raise ValueError("shared packet type")
+            names = {k for k in body if PLUG.fullmatch(k)}
+            rows = unpack_series(body, self.topics, base)
+            names.update(t[len(base):] for t, _ in rows)
+            if not names:
+                raise ValueError("unattributed")
+            self.attribution(names, "series" if rows else "mirror")
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError, zlib.error, RecursionError):
+            self.attribution([], "unknown")
+            for window in windows:
+                window["invalid_series"] = window.get("invalid_series", 0) + 1
+            return
+        if dup:
+            return
+        for topic, original in rows:
+            # Delayed observations never wake the radio control path.
+            self.observe(topic, original, now, False, False, base, nested=True)
+
+    def observe(self, topic, body, now, retain, dup, base, nested=False):
         self.rotate(now)
         windows = self.data["hour"], self.data["day"]
         self.preview(now)
@@ -117,26 +188,55 @@ class Traffic:
                 w["logging"] += 1
                 w["echoes"] += int("MQTT publish:" in str(body.get("message", "")))
             return
+        if not nested and PLUG.fullmatch(topic[len(base):]):
+            self.packet(topic[len(base):], now, retain, dup)
+            if topic not in self.topics:
+                self.attribution([], "unregistered")
+                for w in windows:
+                    w["unregistered"] = w.get("unregistered", 0)+1
+                return
         addr, model, name = self.topics[topic]
-        meta = body.get("__fmai_journal", {}).get("meta", {})
-        belongs = (meta.get("topic") == topic and meta.get("source", {}).get("kind") == "device"
-                   and meta["source"].get("id") == addr and meta.get("epoch")
-                   and str(meta.get("sequence", "")).isdecimal())
-        key = (meta.get("producer"), meta["epoch"], str(meta["sequence"])) if belongs else None
-        last, previous = self.previous.get(addr, (None, None))
-        fresh = bool(key and key != last and not retain and meta.get("basis") == "publication")
-        if fresh:
-            current = {k:digest(v) for k,v in body.items() if k not in SKIP}
-            self.previous[addr] = (key, current)
+        # The denominator is a broker delivery count, not a JSON/identity
+        # success count. Count each device-topic packet once, even if malformed
+        # or rejected by the controller. Nested originals are not MQTT sends.
+        rows = []
         for w in windows:
             if addr not in w["devices"]:
                 label = name if re.fullmatch("[A-Z]{1,6}[0-9]{2,3}", name) else "other"
                 w["devices"][addr] = dict(label=label, model=model, mqtt=0, marked=0, fresh=0, same=0,
                                           repeated_id=0, retained=0, dup=0, fields={})
             r = w["devices"][addr]
-            r["mqtt"] += 1
+            rows.append(r)
+            r["mqtt"] += int(not nested)
             r["retained"] += int(retain)
             r["dup"] += int(dup)
+        try:
+            if not isinstance(body, dict):
+                raise ValueError("device payload")
+            marker = body.get("__fmai_journal", {})
+            meta = marker.get("meta", {})
+            source = meta.get("source", {})
+            if not isinstance(source, dict):
+                raise ValueError("device source")
+            belongs = (meta.get("topic") == topic and source.get("kind") == "device"
+                       and source.get("id") == addr and meta.get("epoch")
+                       and str(meta.get("sequence", "")).isdecimal())
+            key = (meta.get("producer"), meta["epoch"], str(meta["sequence"])) if belongs else None
+            last, previous = self.previous.get(addr, (None, None))
+            fresh = bool(key and key != last and not retain and not dup and meta.get("basis") == "publication")
+            if fresh:
+                current = {k:digest(v) for k,v in body.items() if k not in SKIP}
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+            if not nested:
+                for w in windows:
+                    w["invalid_device"] = w.get("invalid_device", 0) + 1
+            return
+        if fresh:
+            self.previous[addr] = (key, current)
+            # A sparse publication can omit a channel; it is not a value change.
+            # Keep only the fixed channel allowlist in memory, not arbitrary payload keys.
+            last_fields = self.previous_fields.setdefault(addr, {})
+        for r in rows:
             r["marked"] += int(bool(key))
             r["repeated_id"] += int(bool(key and last == key))
             if fresh:
@@ -147,4 +247,39 @@ class Traffic:
                         continue
                     counts = r["fields"].setdefault(k, [0, 0])
                     counts[0] += 1
-                    counts[1] += int(previous is not None and k in previous and previous[k] != value)
+                    compare = last_fields if k in CHANNELS else previous
+                    counts[1] += int(compare is not None and k in compare and compare[k] != value)
+        if fresh:
+            last_fields.update((k, v) for k, v in current.items() if k in CHANNELS)
+
+
+def unpack_series(body, topics, base):
+    """Passive counters only. Signature verification belongs to the journal."""
+    if "__fmai_series" not in body:
+        return []
+    encoded = body["__fmai_series"]
+    if not isinstance(encoded, str) or len(encoded) > 90000:
+        raise ValueError("series size")
+    decoder = zlib.decompressobj(-15)
+    decoded = decoder.decompress(base64.b64decode(encoded, validate=True), 65537)
+    if (not decoder.eof or decoder.unused_data or len(decoded) > 65536
+            or decoded.count(b"\n") >= 16):
+        raise ValueError("series boundary")
+    result = []
+    last = 0
+    identity = None
+    for line in decoded.split(b"\n"):
+        original = json.loads(line)
+        meta = original["__fmai_journal"]["meta"]
+        topic = meta["topic"]
+        addr, model, name = topics[topic]
+        seq = int(meta["sequence"])
+        stream = meta["producer"], meta["epoch"]
+        if (topic != base+name or not re.fullmatch("SP(01|02|05|06|07|08|09|10)", name)
+                or model != "S60ZBTPF" or meta["basis"] != "publication"
+                or meta["source"] != {"kind":"device", "id":addr} or meta["retain"]
+                or seq <= last or (identity and stream != identity)):
+            raise ValueError("series identity")
+        last, identity = seq, stream
+        result.append((topic, original))
+    return result
