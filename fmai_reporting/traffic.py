@@ -210,6 +210,22 @@ class Traffic:
             r["mqtt"] += int(not nested)
             r["retained"] += int(retain)
             r["dup"] += int(dup)
+        if not nested and isinstance(body, dict) and "__fmai_series" in body:
+            # .17 SP04 uses its unchanged native HA device topic, not the
+            # common S60 topic. The outer delivery was counted above; its
+            # last-value envelope is not an additional original.
+            if retain or dup:
+                return
+            try:
+                originals = unpack_series(body, self.topics, base, direct_topic=topic)
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError, zlib.error, RecursionError):
+                for w in windows:
+                    w["invalid_device"] = w.get("invalid_device", 0) + 1
+                return
+            self.attribution([], "meter_series")
+            for source_topic, original in originals:
+                self.observe(source_topic, original, now, False, False, base, nested=True)
+            return
         try:
             if not isinstance(body, dict):
                 raise ValueError("device payload")
@@ -253,7 +269,7 @@ class Traffic:
             last_fields.update((k, v) for k, v in current.items() if k in CHANNELS)
 
 
-def unpack_series(body, topics, base):
+def unpack_series(body, topics, base, direct_topic=None):
     """Passive counters only. Signature verification belongs to the journal."""
     if "__fmai_series" not in body:
         return []
@@ -275,11 +291,24 @@ def unpack_series(body, topics, base):
         addr, model, name = topics[topic]
         seq = int(meta["sequence"])
         stream = meta["producer"], meta["epoch"]
-        if (topic != base+name or not re.fullmatch("SP(01|02|05|06|07|08|09|10)", name)
-                or model != "S60ZBTPF" or meta["basis"] != "publication"
+        scope = (re.fullmatch("SP(01|02|05|06|07|08|09|10)", name)
+                 and model == "S60ZBTPF") if direct_topic is None else (
+                     topic == direct_topic == base+"SP04" and name == "SP04"
+                     and model == "4512789" and meta["retain"] is False
+                     and isinstance(meta["producer"], str) and bool(meta["producer"])
+                     and isinstance(meta["epoch"], str) and bool(meta["epoch"])
+                     and str(meta["sequence"]).isdecimal())
+        if (topic != base+name or not scope or "__fmai_series" in original
+                or meta["basis"] != "publication"
                 or meta["source"] != {"kind":"device", "id":addr} or meta["retain"]
                 or seq <= last or (identity and stream != identity)):
             raise ValueError("series identity")
+        if direct_topic is not None:
+            # Reject non-finite/malformed data for the entire packet before
+            # applying any nested observations. No signature claim here.
+            for k, v in original.items():
+                if k not in SKIP:
+                    digest(v)
         last, identity = seq, stream
         result.append((topic, original))
     return result
