@@ -126,3 +126,13 @@ and bounded inflation. fresh is a passive classifier, not signature proof.
 Ignore __fmai_zcl for same. The controller never wakes on a shared packet.
 No change to radio policy, subscriptions, cloud output or database schema.
 Rollback to 0.1.7 using the matching Supervisor backup and existing volume.
+
+### 0.1.10 – SP04 Namron 4512789
+
+Tell én fysisk levering på zigbee2mqtt/SP04. En gyldig komprimert serie
+bidrar med én observasjon per original, uten ekstra observasjon for den
+ytterste visningsverdien. Bare den registrerte måleren godtas. Feil i en
+serie avviser hele serien fra observasjonstallene. Brokerleveringen teller
+fortsatt. Signaturkontrollen ligger i journalen. Ingen nye abonnementer.
+0.1.9 kan gjeninnsettes med samme volum, men teller da for få originaler.
+Merk målevinduet som inneholder omstart som ufullstendig.
