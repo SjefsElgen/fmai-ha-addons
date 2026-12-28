@@ -64,3 +64,14 @@ class SharedMeterOptIn(unittest.TestCase):
         t.observe(BASE+'SP04',series(meter(1),meter(2)),1000,False,False,BASE)
         s=send(t,row(3),meter(4,current=1.905))
         self.assertEqual((s['plug_device_mqtt'],s['plug_mqtt'],s['fresh'],s['invalid_series']),(1,2,4,0))
+
+class Combined(unittest.TestCase):
+    def test_series_and_lifecycle(self):
+        t=rig(METER)
+        t.control(100,False,False)
+        t.control(101,False,False)
+        for n in (48,49):
+            t.shared(series(*(meter(i+1) for i in range(n))),200+n,False,False,BASE,combined=True)
+        s=t.summary(t.data['hour'])
+        self.assertEqual((s['plug_mqtt'],s['fresh'],s['invalid_series']),(4,48,1))
+        self.assertEqual((s['wire']['combined'],s['wire']['control'],s['wire']['live']),(2,2,4))

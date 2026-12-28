@@ -115,9 +115,9 @@ class Traffic:
         wire = window.get("wire", {})
         plug_device_mqtt = sum(v for k,v in wire.items() if PLUG.fullmatch(k))
         return dict(start=window["start"], complete=window.get("complete", False),
-                    wire=wire, devices=len(rows), mqtt=window.get("unregistered", 0)+sum(r["mqtt"] for r in rows)+window.get("shared", 0),
+                    wire=wire, devices=len(rows), mqtt=wire.get("control", 0)+window.get("unregistered", 0)+sum(r["mqtt"] for r in rows)+window.get("shared", 0),
                     shared=window.get("shared", 0), invalid_series=window.get("invalid_series", 0),
-                    plug_device_mqtt=plug_device_mqtt, plug_mqtt=plug_device_mqtt+window.get("shared", 0),
+                    plug_device_mqtt=plug_device_mqtt, plug_mqtt=plug_device_mqtt+wire.get("control", 0)+window.get("shared", 0),
                     invalid_device=window.get("invalid_device", 0),
                     fresh=sum(r["fresh"] for r in rows), logging=window["logging"], echoes=window["echoes"],
                     top=[[r["label"], r["model"], r["fresh"], r["same"]] for r in top])
@@ -148,9 +148,15 @@ class Traffic:
                 size = str(len(names))
                 groups[size] = groups.get(size, 0)+1
 
-    def shared(self, body, now, retain, dup, base):
+    def control(self, now, retain, dup):
+        # Count request and readiness messages even though neither is a sample.
+        self.packet("control", now, retain, dup)
+
+    def shared(self, body, now, retain, dup, base, *, combined=False):
         # Physical count includes immediate HA projections, even without a series.
         self.packet("shared", now, retain, dup)
+        if combined:
+            self.attribution([], "combined")
         windows = self.data["hour"], self.data["day"]
         for window in windows:
             window["shared"] = window.get("shared", 0) + 1
@@ -166,7 +172,9 @@ class Traffic:
             if not isinstance(body, dict):
                 raise ValueError("shared packet type")
             names = {k for k in body if PLUG.fullmatch(k)}
-            rows = unpack_series(body, self.topics, base, shared_meter_id=self.shared_meter_id)
+            if combined and (self.shared_meter_id is None or set(body) != {"__fmai_series"}):
+                raise ValueError("combined opt-in required")
+            rows = unpack_series(body, self.topics, base, shared_meter_id=self.shared_meter_id, combined=combined)
             names.update(t[len(base):] for t, _ in rows)
             if not names:
                 raise ValueError("unattributed")
@@ -272,7 +280,7 @@ class Traffic:
             last_fields.update((k, v) for k, v in current.items() if k in CHANNELS)
 
 
-def unpack_series(body, topics, base, direct_topic=None, *, shared_meter_id=None):
+def unpack_series(body, topics, base, direct_topic=None, *, shared_meter_id=None, combined=False):
     """Passive counters only. Signature verification belongs to the journal."""
     if "__fmai_series" not in body:
         return []
@@ -282,7 +290,7 @@ def unpack_series(body, topics, base, direct_topic=None, *, shared_meter_id=None
     decoder = zlib.decompressobj(-15)
     decoded = decoder.decompress(base64.b64decode(encoded, validate=True), 65537)
     if (not decoder.eof or decoder.unused_data or len(decoded) > 65536
-            or decoded.count(b"\n") >= 16):
+            or decoded.count(b"\n") >= (48 if combined else 16)):
         raise ValueError("series boundary")
     result = []
     last = 0
