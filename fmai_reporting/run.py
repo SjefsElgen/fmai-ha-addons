@@ -88,7 +88,7 @@ def main():
     client.on_publish = sent
     app = Controller(state,scope,publish,events.append)
     counts = json.loads((db.execute("SELECT state FROM current WHERE id=2").fetchone() or ["{}"])[0])
-    traffic = Traffic(counts, lambda k,v: print("FMAI_TRAFFIC", k, encode(v)))
+    traffic = Traffic(counts, lambda k,v: print("FMAI_TRAFFIC", k, encode(v)), shared_meter_id=options.get("shared_meter_id") or None)
     pins = options.get("plug_pins", [])
     if len({p["name"] for p in pins}) == len({p["ieee"] for p in pins}) == len(pins):
         app.pins = {p["name"]:p for p in pins}
@@ -140,6 +140,12 @@ def main():
                         or (topic.startswith(BASE) and PLUG.fullmatch(topic[len(BASE):]))))
         body = None
         try:
+            if topic in (BASE+"fmai/plug-probe", BASE+"fmai/plug-ready"):
+                traffic.control(now, msg.retain, msg.dup)
+                return
+            if topic == BASE+"fmai/plug-series":
+                traffic.shared(msg.payload, now, msg.retain, msg.dup, BASE, combined=True)
+                return
             if topic == BASE+"fmai/plug-readings":
                 traffic.shared(msg.payload, now, msg.retain, msg.dup, BASE)
                 return

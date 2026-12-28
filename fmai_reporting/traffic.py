@@ -31,8 +31,11 @@ def digest(value):
 
 
 class Traffic:
-    def __init__(self, saved, log):
+    def __init__(self, saved, log, *, shared_meter_id=None):
         self.data, self.log = saved, log
+        # Passive decoder opt-in only. Never infer scope from a friendly name.
+        # The coordinator must verify this hardware registration before use.
+        self.shared_meter_id = shared_meter_id
         self.topics, self.previous, self.previous_fields = {}, {}, {}
         self.connected = None
 
@@ -112,9 +115,9 @@ class Traffic:
         wire = window.get("wire", {})
         plug_device_mqtt = sum(v for k,v in wire.items() if PLUG.fullmatch(k))
         return dict(start=window["start"], complete=window.get("complete", False),
-                    wire=wire, devices=len(rows), mqtt=window.get("unregistered", 0)+sum(r["mqtt"] for r in rows)+window.get("shared", 0),
+                    wire=wire, devices=len(rows), mqtt=wire.get("control", 0)+window.get("unregistered", 0)+sum(r["mqtt"] for r in rows)+window.get("shared", 0),
                     shared=window.get("shared", 0), invalid_series=window.get("invalid_series", 0),
-                    plug_device_mqtt=plug_device_mqtt, plug_mqtt=plug_device_mqtt+window.get("shared", 0),
+                    plug_device_mqtt=plug_device_mqtt, plug_mqtt=plug_device_mqtt+wire.get("control", 0)+window.get("shared", 0),
                     invalid_device=window.get("invalid_device", 0),
                     fresh=sum(r["fresh"] for r in rows), logging=window["logging"], echoes=window["echoes"],
                     top=[[r["label"], r["model"], r["fresh"], r["same"]] for r in top])
@@ -145,9 +148,15 @@ class Traffic:
                 size = str(len(names))
                 groups[size] = groups.get(size, 0)+1
 
-    def shared(self, body, now, retain, dup, base):
+    def control(self, now, retain, dup):
+        # Count request and readiness messages even though neither is a sample.
+        self.packet("control", now, retain, dup)
+
+    def shared(self, body, now, retain, dup, base, *, combined=False):
         # Physical count includes immediate HA projections, even without a series.
         self.packet("shared", now, retain, dup)
+        if combined:
+            self.attribution([], "combined")
         windows = self.data["hour"], self.data["day"]
         for window in windows:
             window["shared"] = window.get("shared", 0) + 1
@@ -163,7 +172,9 @@ class Traffic:
             if not isinstance(body, dict):
                 raise ValueError("shared packet type")
             names = {k for k in body if PLUG.fullmatch(k)}
-            rows = unpack_series(body, self.topics, base)
+            if combined and (self.shared_meter_id is None or set(body) != {"__fmai_series"}):
+                raise ValueError("combined opt-in required")
+            rows = unpack_series(body, self.topics, base, shared_meter_id=self.shared_meter_id, combined=combined)
             names.update(t[len(base):] for t, _ in rows)
             if not names:
                 raise ValueError("unattributed")
@@ -269,7 +280,7 @@ class Traffic:
             last_fields.update((k, v) for k, v in current.items() if k in CHANNELS)
 
 
-def unpack_series(body, topics, base, direct_topic=None):
+def unpack_series(body, topics, base, direct_topic=None, *, shared_meter_id=None, combined=False):
     """Passive counters only. Signature verification belongs to the journal."""
     if "__fmai_series" not in body:
         return []
@@ -279,7 +290,7 @@ def unpack_series(body, topics, base, direct_topic=None):
     decoder = zlib.decompressobj(-15)
     decoded = decoder.decompress(base64.b64decode(encoded, validate=True), 65537)
     if (not decoder.eof or decoder.unused_data or len(decoded) > 65536
-            or decoded.count(b"\n") >= 16):
+            or decoded.count(b"\n") >= (48 if combined else 16)):
         raise ValueError("series boundary")
     result = []
     last = 0
@@ -291,19 +302,28 @@ def unpack_series(body, topics, base, direct_topic=None):
         addr, model, name = topics[topic]
         seq = int(meta["sequence"])
         stream = meta["producer"], meta["epoch"]
-        scope = (re.fullmatch("SP(01|02|05|06|07|08|09|10)", name)
-                 and model == "S60ZBTPF") if direct_topic is None else (
-                     topic == direct_topic == base+"SP04" and name == "SP04"
-                     and model == "4512789" and meta["retain"] is False
-                     and isinstance(meta["producer"], str) and bool(meta["producer"])
-                     and isinstance(meta["epoch"], str) and bool(meta["epoch"])
-                     and str(meta["sequence"]).isdecimal())
+        meter_scope = (topic == base+"SP04" and name == "SP04" and model == "4512789"
+                       and meta["retain"] is False
+                       and isinstance(meta["producer"], str) and bool(meta["producer"])
+                       and isinstance(meta["epoch"], str) and bool(meta["epoch"])
+                       and str(meta["sequence"]).isdecimal())
+        if direct_topic is None:
+            scope = ((re.fullmatch("SP(01|02|05|06|07|08|09|10)", name)
+                      and model == "S60ZBTPF") or
+                     (meter_scope and shared_meter_id is not None and addr == shared_meter_id))
+        else:
+            scope = meter_scope and topic == direct_topic
         if (topic != base+name or not scope or "__fmai_series" in original
                 or meta["basis"] != "publication"
                 or meta["source"] != {"kind":"device", "id":addr} or meta["retain"]
                 or seq <= last or (identity and stream != identity)):
             raise ValueError("series identity")
-        if direct_topic is not None:
+        if shared_meter_id is not None and direct_topic is None and (
+                meta["retain"] is not False or not isinstance(meta["producer"], str) or not meta["producer"]
+                or not isinstance(meta["epoch"], str) or not meta["epoch"]
+                or not str(meta["sequence"]).isdecimal()):
+            raise ValueError("mixed series identity")
+        if direct_topic is not None or shared_meter_id is not None:
             # Reject non-finite/malformed data for the entire packet before
             # applying any nested observations. No signature claim here.
             for k, v in original.items():
