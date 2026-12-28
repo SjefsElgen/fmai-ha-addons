@@ -31,8 +31,11 @@ def digest(value):
 
 
 class Traffic:
-    def __init__(self, saved, log):
+    def __init__(self, saved, log, *, shared_meter_id=None):
         self.data, self.log = saved, log
+        # Passive decoder opt-in only. Never infer scope from a friendly name.
+        # The coordinator must verify this hardware registration before use.
+        self.shared_meter_id = shared_meter_id
         self.topics, self.previous, self.previous_fields = {}, {}, {}
         self.connected = None
 
@@ -163,7 +166,7 @@ class Traffic:
             if not isinstance(body, dict):
                 raise ValueError("shared packet type")
             names = {k for k in body if PLUG.fullmatch(k)}
-            rows = unpack_series(body, self.topics, base)
+            rows = unpack_series(body, self.topics, base, shared_meter_id=self.shared_meter_id)
             names.update(t[len(base):] for t, _ in rows)
             if not names:
                 raise ValueError("unattributed")
@@ -269,7 +272,7 @@ class Traffic:
             last_fields.update((k, v) for k, v in current.items() if k in CHANNELS)
 
 
-def unpack_series(body, topics, base, direct_topic=None):
+def unpack_series(body, topics, base, direct_topic=None, *, shared_meter_id=None):
     """Passive counters only. Signature verification belongs to the journal."""
     if "__fmai_series" not in body:
         return []
@@ -291,19 +294,28 @@ def unpack_series(body, topics, base, direct_topic=None):
         addr, model, name = topics[topic]
         seq = int(meta["sequence"])
         stream = meta["producer"], meta["epoch"]
-        scope = (re.fullmatch("SP(01|02|05|06|07|08|09|10)", name)
-                 and model == "S60ZBTPF") if direct_topic is None else (
-                     topic == direct_topic == base+"SP04" and name == "SP04"
-                     and model == "4512789" and meta["retain"] is False
-                     and isinstance(meta["producer"], str) and bool(meta["producer"])
-                     and isinstance(meta["epoch"], str) and bool(meta["epoch"])
-                     and str(meta["sequence"]).isdecimal())
+        meter_scope = (topic == base+"SP04" and name == "SP04" and model == "4512789"
+                       and meta["retain"] is False
+                       and isinstance(meta["producer"], str) and bool(meta["producer"])
+                       and isinstance(meta["epoch"], str) and bool(meta["epoch"])
+                       and str(meta["sequence"]).isdecimal())
+        if direct_topic is None:
+            scope = ((re.fullmatch("SP(01|02|05|06|07|08|09|10)", name)
+                      and model == "S60ZBTPF") or
+                     (meter_scope and shared_meter_id is not None and addr == shared_meter_id))
+        else:
+            scope = meter_scope and topic == direct_topic
         if (topic != base+name or not scope or "__fmai_series" in original
                 or meta["basis"] != "publication"
                 or meta["source"] != {"kind":"device", "id":addr} or meta["retain"]
                 or seq <= last or (identity and stream != identity)):
             raise ValueError("series identity")
-        if direct_topic is not None:
+        if shared_meter_id is not None and direct_topic is None and (
+                meta["retain"] is not False or not isinstance(meta["producer"], str) or not meta["producer"]
+                or not isinstance(meta["epoch"], str) or not meta["epoch"]
+                or not str(meta["sequence"]).isdecimal()):
+            raise ValueError("mixed series identity")
+        if direct_topic is not None or shared_meter_id is not None:
             # Reject non-finite/malformed data for the entire packet before
             # applying any nested observations. No signature claim here.
             for k, v in original.items():
