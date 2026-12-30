@@ -3,7 +3,6 @@ WORKDIR /opt/feeder
 ENV OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements.lock .
 RUN python -m pip install --disable-pip-version-check --only-binary=:all: --no-cache-dir --require-hashes -r requirements.lock && python -c 'import onnxruntime,numpy,PIL.Image'
-COPY server.py quick.py focus.py capture.py selection.py species.py clip.py detect.py packing.py index.html ./
-RUN chmod 0444 server.py quick.py focus.py capture.py selection.py species.py clip.py detect.py packing.py index.html
-USER 65534:65534
-CMD ["python","server.py"]
+COPY start.py storage.py server.py quick.py focus.py capture.py selection.py species.py clip.py detect.py packing.py index.html ./
+RUN chmod 0444 start.py storage.py server.py quick.py focus.py capture.py selection.py species.py clip.py detect.py packing.py index.html
+CMD ["python","-I","-B","start.py"]

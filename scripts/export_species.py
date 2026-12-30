@@ -10,7 +10,7 @@ import torch
 import torchvision
 
 SOURCE = 'a984384cbdd41d47ec179b24b49b3a9f097cc71d120caea27c2cce15b0499287'
-EXPECTED = '2c0188a940a87a5c0b81909b3c66593b276bd6d4334c65efaeeec6f76b5ec050'
+EXPECTED = 'faf8f84321c89cab3bf66624a9c4a4de763e90d9839dc3c6a90ce4e693bd6fe1'
 
 
 def export(source, target):

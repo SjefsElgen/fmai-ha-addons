@@ -1,6 +1,7 @@
 """Single-request HA Ingress service. Historical JPEG reads via Core only."""
 import base64
 import secrets
+import storage
 import re
 import capture
 import quick as trigger
@@ -65,7 +66,10 @@ def execute(folder, notify=None, *, quick=False):
 
 
 class App:
-    def __init__(self,folder):
+    def __init__(self,folder,assets=None):
+        self.assets=assets
+        self.errors=[] if assets is None else storage.restore(
+            assets,folder,dict(model=MODEL_SHA,species=SPECIES_SHA),LIMITS,self.validate)
         self.folder = folder
         self.visit = None
         self.report = None
@@ -75,6 +79,12 @@ class App:
         self.credit = 180
         self.updated = time.monotonic()
         self.expiry = 0
+
+    @staticmethod
+    def validate(profile):
+        validate_profile(profile)
+        if any("entry" in v or "entity" in v for v in profile.values()):
+            capture.inventory(profile)
 
     def reserve(self, args=None):
         # One slot initially, one earned per three minutes, at most three
@@ -155,7 +165,7 @@ class App:
     def info(self):
         path=self.folder/'profile'
         cameras=sorted(json.loads(path.read_bytes())) if path.is_file() else []
-        return dict(cameras=cameras,version='0.5.8',machine=platform.machine(),available_kib=available(),
+        return dict(persistent=self.assets is not None,invalid=self.errors,cameras=cameras,version='0.5.9',machine=platform.machine(),available_kib=available(),
                     cooldown_s=max(0,180-int(time.monotonic()-self.last)),
                     ready=[k for k in LIMITS if (self.folder/k).is_file()],
                     offsets={k:p.stat().st_size if (p:=self.folder/(k+'.part')).exists() else 0 for k in LIMITS},
@@ -320,6 +330,12 @@ class App:
         if path=='/clear':
             self.visit=None
             self.review = {}
+            if self.assets is not None:
+                for name in storage.NAMES:
+                    (self.assets/name).unlink(missing_ok=True)
+                    (self.assets/(name+'.pending')).unlink(missing_ok=True)
+                storage.sync_directory(self.assets)
+                self.errors=[]
             self.expiry=0
             self.cleanup()
             (self.folder/'species').unlink(missing_ok=True)
@@ -339,7 +355,7 @@ class App:
         self.expiry=time.monotonic()+900
         if offset==0:
             self.report=None
-            if name!='profile':
+            if name=='images':
                 target.unlink(missing_ok=True)
         with staging.open('ab' if offset else 'wb') as stream:
             stream.write(chunk)
@@ -351,10 +367,11 @@ class App:
                 raise ValueError()
             if name=="profile":
                 profile = json.loads(staging.read_bytes())
-                validate_profile(profile)
-                if any('entry' in v or 'entity' in v for v in profile.values()):
-                    capture.inventory(profile)
-            if name=='profile':
+                self.validate(profile)
+            if name in storage.NAMES:
+                if self.assets is not None:
+                    storage.commit(self.assets,name,staging,digest)
+                    self.errors=[n for n in self.errors if n!=name]
                 self.visit=None
             staging.replace(target)
         return dict(received=offset+len(chunk),ready=target.exists())
@@ -421,7 +438,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__=='__main__':
     os.umask(0o077)
     with TemporaryDirectory() as d, HTTPServer(('0.0.0.0',8099),Handler) as server:
-        server.app=App(Path(d))
+        server.app=App(Path(d),Path('/data/feeder-assets'))
         server.timeout=30
         while True:
             server.handle_request()

@@ -6,7 +6,7 @@ import time
 import capture
 from detect import MODEL_SHA
 
-QUICK_SHA = 'aafa8b9d0bafcd096a6b7b52fbd48a34d16c26b13afffe4ebf41df99ab3ee172'
+QUICK_SHA = '6f9d4f8af05ab07fa38fee1aa78b3f09d62b1fcfc80176009f466bddf16cb152'
 
 
 def compact(raw):

@@ -8,8 +8,8 @@
 <label>Bilder<input type=file id=images accept=".zip"></label>
 <button id=run>Kjør på Green</button></details>
 <label>Første vinkel <select id=origin></select></label>
-<label><input type=checkbox id=clip checked> Hent ett bilde nå og kontroller med fire opptak</label><button id=capture>Hent og tell fra fire kameraer</button><small>Én lokal kontroll med konfigurert profil og modell.</small><button id=clear>Fjern lokale data</button>
-<p id=quick role=status></p><p id=msg role=status></p><p>Overlappende sitteplasser samordnes bare med en lokal kamerakalibrering. Eksponeringstidene er ukjente. Ingen resultater sendes til produksjon.</p>
+<label><input type=checkbox id=clip checked> Hent ett bilde nå og kontroller med fire opptak</label><button id=capture>Hent og tell fra fire kameraer</button><small>Én lokal kontroll med konfigurert profil og modell.</small><button id=clear>Slett modeller og kameraprofil</button>
+<p id=storage role=status></p><p id=quick role=status></p><p id=msg role=status></p><p>Overlappende sitteplasser samordnes bare med en lokal kamerakalibrering. Eksponeringstidene er ukjente. Ingen resultater sendes til produksjon.</p>
 <details><summary>Målinger og bokser</summary><pre></pre></details>
 <script>
 const el=id=>document.getElementById(id);
@@ -30,11 +30,12 @@ async function upload(name,f){
  }
 }
 async function show(action){
+ if(action==='clear'&&!confirm('Vil du slette begge modellene og kameraprofilen permanent fra Green? Filene må lastes opp igjen før neste kontroll.'))return;
  el('run').disabled=el('capture').disabled=el('clear').disabled=true;
  try{
   let r=await api('status');
   el('quick').textContent='';
-  if(!action)for(const name of r.cameras||[]) el('origin').add(new Option(name,name));
+
   if(action==='clear')r=await api('clear',{});
   if(action==='capture'){
    el('msg').textContent='Henter bilde fra valgt kamera …';
@@ -59,6 +60,12 @@ async function show(action){
    el('msg').textContent='Analyserer …';
    r=await api('run',{});
   }
+  const state=action?await api('status'):r;
+  const names={model:'fuglemodell',species:'artsmodell',profile:'kameraprofil'};
+  const missing=Object.keys(names).filter(k=>!state.ready.includes(k)).map(k=>names[k]);
+  el('storage').textContent=missing.length?'Mangler '+missing.join(', ')+'.':
+    state.persistent?'Begge modellene og kameraprofilen er lagret på Green.':'Midlertidig lagring';
+  if(!action||action==='clear')el('origin').replaceChildren(...state.cameras.map(k=>new Option(k,k)));
   document.querySelector('pre').textContent=JSON.stringify(r,null,2);
   const out=r.result||r;
   el('msg').textContent=(out.error||out.capture?.error)?'Prøven stoppet. Se målingene nedenfor.':out.views?

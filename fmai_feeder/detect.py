@@ -10,7 +10,7 @@ import sys
 import time
 import zipfile
 
-MODEL_SHA = '98ecb558076658dd7fbb7533e8376ec09d07b3332e62f0cd10b5276420036c25'
+MODEL_SHA = '73c83efe4ae6f74a211e3a73a5c901a0f4827874b8e51a93ecd2d9fa261244cb'
 
 
 def read_group(path):

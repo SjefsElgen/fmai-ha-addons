@@ -303,3 +303,33 @@ duplicated or mismatched previews cannot replace a visit. Summary reads omit
 the bindings. Pair this version with the corresponding Worker before rollout.
 Focus recovery no longer collapses distinct fine boxes below 0.70 IoU or adds
 a whole bird whose box contains the centre of an existing fragment.
+
+## 0.5.9 – gjenoppretting etter omstart
+
+Bruk samme slug og Supervisor-volum. Før HTTP starter, opprettes den
+private undermappen /data/feeder-assets med modus 0700. Prosessen slipper
+deretter tilleggsgrupper og kjører serveren som uid og gid 65534.
+Kun model, species og profile kan lagres der. En fil inneholder 32 byte
+SHA-256 fulgt av innholdet. Serveren kontrollerer størrelsen, kontrollsummen,
+modellversjonen og profilsystemet før bruk. Bilder, delopplastinger og
+observasjoner blir i den midlertidige arbeidsmappen. En avbrutt opplasting
+erstatter aldri en ferdig fil. POST /clear fjerner også den varige kopien.
+Bruk derfor bare /clear ved bevisst sletting. Dette erstatter tidligere
+beskrivelser av hva som skal slettes etter hver prøve og ved omstart.
+
+Ved oppgradering fra 0.5.7 må de tre driftsfilene leveres via Ingress
+etter installasjonen. Kontroller persistent=true, invalid=[], fire kameraer,
+ready og tomme deloverføringer i GET /status. Gjenta etter omstart.
+Ta vare på en privat gjenopprettingskopi utenfor Green. Ikke lagre den i Git.
+Ved tilbakeføring til 0.5.7 må gamle godkjente vekter og profil leveres
+på nytt. Den versjonen leser ikke den nye undermappen. Hold kontrollen
+isolert fra offisielle tellinger og varsling.
+
+0.5.9 har egne modellversjoner for lokal kontroll. Privat head-e26s er
+trent med train_local.py fra FMAI feeder-replay, --context --backbone
+e26s, 640 piksler og frø 334, på 64 private utviklingsbilder. Rask
+variant sjekkes med scripts/check_quick.py mot samme ONNX. Artsmodellen
+bruker samme låste Birder-kilde og Linux x86-64-eksport med oppgitte
+pakkeversjoner. Bruk scripts/export_species.py fra samme apputgivelse.
+Kontrollsummene er versjonsspesifikke. Oppbevar de sjekksumkontrollerte
+originalfilene, også når treningsoppskriften er tilgjengelig.
